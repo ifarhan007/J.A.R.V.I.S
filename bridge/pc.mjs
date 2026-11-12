@@ -925,6 +925,14 @@ const reply = (result) => ({
  * The same actions, as tools the model can call — so "open my downloads" and
  * "turn it down a bit" work by voice. Only built when PC control is on.
  */
+/**
+ * How many administrator approvals are on screen waiting for an answer. The
+ * desktop tools read this and refuse to press anything while it is not zero:
+ * the one who asked for approval must never be the one who gives it.
+ */
+let approvals = 0
+export const approvalPending = () => approvals > 0
+
 export function pcServer({ ask, send } = {}) {
   const adminTools = ADMIN
     ? [
@@ -947,6 +955,7 @@ export function pcServer({ ask, send } = {}) {
             // minutes. Reading a command and answering Windows can take
             // longer than that, so say "still here" while we wait.
             const alive = setInterval(() => send?.({ type: 'waiting' }), 30_000)
+            approvals++
             try {
               let answer
               try {
@@ -957,6 +966,7 @@ export function pcServer({ ask, send } = {}) {
               if (answer?.approved !== true) return reply(fail('They declined on screen. Nothing ran.'))
               return reply(await runElevated(a.command))
             } finally {
+              approvals--
               clearInterval(alive)
             }
           },

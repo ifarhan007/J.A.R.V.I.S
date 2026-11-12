@@ -159,6 +159,10 @@ export function decideTool(name, allowWrites = false) {
     // are a fixed list of named actions — there is no shell behind them.
     if (server === 'jarvis_pc') return true
 
+    // Mouse and keyboard on the desktop. Present only when the owner has set
+    // JARVIS_DESKTOP=1, and it guards itself: see desktop.mjs.
+    if (server === 'jarvis_desktop') return true
+
     const tool = mcpToolOf(name)
     if (EFFECTFUL_VERB.test(tool) && !VETO_EXEMPT.has(`${server}__${tool}`)) {
       return allowWrites
