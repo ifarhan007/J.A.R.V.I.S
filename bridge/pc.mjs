@@ -128,8 +128,39 @@ async function startMenu() {
   ]
   const list = []
   for (const root of roots) await walk(root, 3, list)
+  // Shortcut files miss everything installed from the Microsoft Store, which
+  // has no .lnk at all. Windows' own list of what the Start menu shows covers
+  // both kinds, and each entry opens through the Apps folder by its id.
+  const known = new Set(list.map((s) => squash(s.name)))
+  for (const app of await startApps()) {
+    if (!known.has(squash(app.name))) list.push(app)
+  }
   shortcuts = { at: Date.now(), list }
   return list
+}
+
+/** Every application Windows lists in Start, Store apps included. */
+function startApps() {
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', 'Get-StartApps | ConvertTo-Json -Compress'],
+      { timeout: 15000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout) => {
+        if (err) return resolve([])
+        try {
+          const parsed = JSON.parse(String(stdout) || '[]')
+          resolve(
+            (Array.isArray(parsed) ? parsed : [parsed])
+              .filter((a) => a?.Name && a?.AppID && !/uninstall|readme|documentation/i.test(a.Name))
+              .map((a) => ({ name: String(a.Name), path: `shell:AppsFolder\\${a.AppID}` })),
+          )
+        } catch {
+          resolve([])
+        }
+      },
+    )
+  })
 }
 
 const squash = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
