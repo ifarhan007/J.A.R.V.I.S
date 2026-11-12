@@ -21,6 +21,7 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
+import { systemSnapshot } from './system.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -743,6 +744,19 @@ const handleRequest = async (req, res) => {
     const eleven = Boolean(elevenKey())
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
     return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven }))
+  }
+
+  if (req.method === 'GET' && req.url === '/system') {
+    // Telemetry for the dashboard's gauges — CPU, memory, disk, network and
+    // the heaviest applications. Read-only, and behind the same Host and
+    // Origin checks as everything else on this server. See system.mjs.
+    const snapshot = await systemSnapshot()
+    res.writeHead(200, {
+      ...cors,
+      'content-type': 'application/json',
+      'cache-control': 'no-store',
+    })
+    return res.end(JSON.stringify(snapshot))
   }
 
   // Serve local image files to the page. Screenshots and generated art land on

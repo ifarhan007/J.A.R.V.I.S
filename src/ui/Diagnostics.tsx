@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
+import { DIAGNOSTICS_EVENT } from '../lib/actions'
 
 /**
  * The "why can't he hear me / why can't I hear him" panel.
@@ -69,8 +70,14 @@ export function Diagnostics() {
         setOpen((o) => !o)
       }
     }
+    // The dashboard's SETTINGS tile opens the same panel without a keyboard.
+    const onToggle = () => setOpen((o) => !o)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener(DIAGNOSTICS_EVENT, onToggle)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener(DIAGNOSTICS_EVENT, onToggle)
+    }
   }, [])
 
   useEffect(() => {

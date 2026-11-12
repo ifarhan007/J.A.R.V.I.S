@@ -145,6 +145,14 @@ test('refuses HTTP requests addressed to a foreign Host (DNS rebinding)', async 
   assert.equal(await get(bridge.port, '/health', { host: `[::1]:${bridge.port}` }), 200)
 })
 
+test('the dashboard telemetry endpoint answers the local page and nobody else', async () => {
+  const local = `127.0.0.1:${bridge.port}`
+  assert.equal(await get(bridge.port, '/system', { host: local }), 200)
+  assert.equal(await get(bridge.port, '/system', { host: local, origin: 'http://localhost:5173' }), 200)
+  assert.equal(await get(bridge.port, '/system', { host: `attacker.example:${bridge.port}` }), 403)
+  assert.equal(await get(bridge.port, '/system', { host: local, origin: 'https://attacker.example' }), 403)
+})
+
 test('refuses a WebSocket addressed to a foreign Host even with a local Origin', async () => {
   const origin = 'http://localhost:5173'
   assert.equal(await wsHandshake(bridge.port, { Host: 'attacker.example', Origin: origin }), 403)

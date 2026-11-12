@@ -31,6 +31,7 @@ import {
 } from './lib/brain'
 import { startAnalyser, micLevel } from './lib/audio'
 import { probeCapabilities } from './lib/capabilities'
+import { bindActions } from './lib/actions'
 import { env } from './config'
 
 /**
@@ -560,10 +561,59 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase])
 
+  // -- the dashboard's buttons ----------------------------------------------
+
+  /**
+   * Start a turn without the wake word. The space bar and the dashboard's
+   * microphone button are the same gesture, so they share this.
+   */
+  const talk = () => {
+    const phase = store.getState().phase
+    if (phase === 'offline') {
+      void powerOn()
+    } else if (phase === 'boot') {
+      /* ignore — the boot sequence owns the phase until it finishes */
+    } else if (
+      phase === 'thinking' ||
+      phase === 'tooling' ||
+      phase === 'speaking'
+    ) {
+      onSpeechStart()
+      listen(AWAIT_SPEECH_MS)
+    } else {
+      onWake('')
+    }
+  }
+
+  /**
+   * A question put by pressing something rather than by speaking. It follows
+   * the same rules as speech: it cuts across whatever he was saying, and it
+   * means nothing before he has been powered on.
+   */
+  const askTyped = (text: string) => {
+    const phase = store.getState().phase
+    if (phase === 'offline' || phase === 'boot') return
+    store.getState().setError(null)
+    if (phase === 'thinking' || phase === 'tooling' || phase === 'speaking') {
+      onSpeechStart()
+    } else {
+      silence()
+    }
+    void respond(text)
+  }
+
   // -- level pump + keys ----------------------------------------------------
 
   useEffect(() => {
     let raf = 0
+
+    bindActions({
+      ask: askTyped,
+      talk,
+      standDown: () => {
+        if (store.getState().phase !== 'offline') goDormant()
+      },
+    })
 
     const pump = () => {
       const st = store.getState()
@@ -665,27 +715,13 @@ export default function App() {
       // a missed wake word doesn't cost a take.
       if (e.code !== 'Space' || e.repeat) return
       e.preventDefault()
-
-      const phase = store.getState().phase
-      if (phase === 'offline') {
-        void powerOn()
-      } else if (phase === 'boot') {
-        /* ignore — the boot sequence owns the phase until it finishes */
-      } else if (
-        phase === 'thinking' ||
-        phase === 'tooling' ||
-        phase === 'speaking'
-      ) {
-        onSpeechStart()
-        listen(AWAIT_SPEECH_MS)
-      } else {
-        onWake('')
-      }
+      talk()
     }
     window.addEventListener('keydown', onKey)
 
     return () => {
       cancelAnimationFrame(raf)
+      bindActions(null)
       window.removeEventListener('keydown', onKey)
       clearIdle()
       if (voicePoll.current) clearInterval(voicePoll.current)

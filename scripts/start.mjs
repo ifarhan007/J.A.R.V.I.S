@@ -44,6 +44,30 @@ function vendorWasm() {
   }
 }
 
+/**
+ * Give the bridge its settings from .env.local as well.
+ *
+ * Vite reads .env.local for the face on its own. The bridge does not: it only
+ * looks at its environment, which meant an ElevenLabs key had to be re-typed
+ * into the shell before every start, or put somewhere less private. Loading
+ * the file here means one git-ignored file holds everything personal and
+ * `npm start` is still the only command.
+ *
+ * A variable already set in the shell wins over the file, so a one-off
+ * override on the command line still works. Only VITE_-prefixed values are
+ * ever exposed to the page, so a key kept here stays on the bridge's side.
+ */
+function loadLocalEnv() {
+  if (!existsSync('.env.local') || typeof process.loadEnvFile !== 'function') return
+  try {
+    process.loadEnvFile('.env.local')
+  } catch (err) {
+    console.warn(`  could not read .env.local: ${err.message}`)
+  }
+}
+
+loadLocalEnv()
+
 const writes = process.argv.includes('--writes')
 
 // A dim label per process, so the interleaved logs stay readable.

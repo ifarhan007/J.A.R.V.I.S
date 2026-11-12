@@ -1,0 +1,315 @@
+/**
+ * Machine telemetry for the dashboard: CPU, memory, disk, network throughput
+ * and the heaviest running applications.
+ *
+ * The browser cannot see any of this — a page has no view of the machine it is
+ * running on — so the bridge, which is an ordinary Node process, measures it
+ * and the page polls `GET /system`. It is strictly read-only: numbers and
+ * application names, nothing that identifies a user, and nothing is ever
+ * written or sent anywhere but back to the local page that asked.
+ *
+ * Everything here is best-effort. A reading that cannot be taken on this
+ * platform comes back as null and the dashboard shows a dash, rather than the
+ * endpoint failing — a gauge with no number is honest, a made-up one is not.
+ */
+
+import os from 'node:os'
+import { execFile } from 'node:child_process'
+import { readFile, statfs } from 'node:fs/promises'
+
+const WIN = process.platform === 'win32'
+
+const clampPct = (n) => Math.max(0, Math.min(100, n))
+const round1 = (n) => (n == null ? null : Math.round(n * 10) / 10)
+
+/** Run a command and hand back its stdout — or an empty string, never a throw. */
+function run(command, args, timeout = 5000) {
+  return new Promise((resolve) => {
+    execFile(
+      command,
+      args,
+      { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout) => resolve(err ? '' : String(stdout)),
+    )
+  })
+}
+
+/* --------------------------------------------------------------------- cpu */
+
+function cpuTimes() {
+  let idle = 0
+  let total = 0
+  for (const core of os.cpus()) {
+    for (const key of Object.keys(core.times)) total += core.times[key]
+    idle += core.times.idle
+  }
+  return { idle, total }
+}
+
+let lastCpu = cpuTimes()
+let cpuPct = null
+
+/** Busy share of all cores since the previous call. */
+function sampleCpu() {
+  const now = cpuTimes()
+  const dt = now.total - lastCpu.total
+  // Two polls landing in the same instant would divide by next to nothing and
+  // report garbage; keep the last good figure until real time has passed.
+  if (dt > 100) {
+    cpuPct = clampPct(100 * (1 - (now.idle - lastCpu.idle) / dt))
+    lastCpu = now
+  }
+  return cpuPct
+}
+
+/* -------------------------------------------------------------------- disk */
+
+let disk = { at: 0, pct: null }
+
+async function sampleDisk() {
+  // The system drive fills slowly; once every half minute is plenty.
+  if (Date.now() - disk.at < 30_000) return disk.pct
+  const root = WIN ? `${process.env.SystemDrive || 'C:'}\\` : '/'
+  try {
+    const s = await statfs(root)
+    disk = { at: Date.now(), pct: s.blocks ? clampPct(100 * (1 - s.bfree / s.blocks)) : null }
+  } catch {
+    disk = { at: Date.now(), pct: null }
+  }
+  return disk.pct
+}
+
+/* ----------------------------------------------------------------- network */
+
+/** Total bytes received / sent since boot, across real interfaces. */
+async function netTotals() {
+  if (WIN) {
+    // `netstat -e` prints a small table whose first numeric row is the byte
+    // counters. Matching "the first row with two integers" rather than the
+    // word "Bytes" keeps this working on a Windows that is not in English.
+    const out = await run('netstat', ['-e'])
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.match(/\s(\d+)\s+(\d+)\s*$/)
+      if (m) return { rx: Number(m[1]), tx: Number(m[2]) }
+    }
+    return null
+  }
+  if (process.platform === 'linux') {
+    try {
+      const text = await readFile('/proc/net/dev', 'utf8')
+      let rx = 0
+      let tx = 0
+      for (const line of text.split('\n').slice(2)) {
+        const [name, rest] = line.split(':')
+        if (!rest || name.trim() === 'lo') continue
+        const cols = rest.trim().split(/\s+/).map(Number)
+        rx += cols[0] || 0
+        tx += cols[8] || 0
+      }
+      return { rx, tx }
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+/** Windows keeps these as 32-bit counters, so they wrap every 4 GB. */
+const WRAP = 2 ** 32
+const unwrap = (delta) => (delta < 0 && WIN ? delta + WRAP : delta)
+
+let lastNet = null
+let netRate = null
+let netBusy = false
+
+async function refreshNet() {
+  const totals = await netTotals()
+  const at = Date.now()
+  if (!totals) {
+    netRate = null
+    return
+  }
+  if (lastNet) {
+    const secs = (at - lastNet.at) / 1000
+    const down = unwrap(totals.rx - lastNet.rx) / secs
+    const up = unwrap(totals.tx - lastNet.tx) / secs
+    // A counter reset (adapter restarted) shows up as an absurd figure once.
+    if (secs > 0 && down >= 0 && up >= 0 && down < 1.25e9 && up < 1.25e9) {
+      netRate = { down: Math.round(down), up: Math.round(up) }
+    }
+  }
+  lastNet = { ...totals, at }
+}
+
+/**
+ * The latest throughput, without waiting for a new one.
+ *
+ * Reading the counters means running a command, and a command can be slow on a
+ * busy machine. The dashboard polls on a short timeout and treats a missed
+ * answer as "the bridge is down" — so the slow readings refresh in the
+ * background and every request is answered from what is already known.
+ */
+function sampleNet() {
+  if (!netBusy && (!lastNet || Date.now() - lastNet.at >= 900)) {
+    netBusy = true
+    refreshNet()
+      .catch(() => {})
+      .finally(() => {
+        netBusy = false
+      })
+  }
+  return netRate
+}
+
+/* --------------------------------------------------------------- processes */
+
+/** Plumbing that is always running and that nobody thinks of as "an app". */
+const NOISE = new Set(
+  [
+    'system', 'system idle process', 'registry', 'memory compression', 'smss',
+    'csrss', 'wininit', 'winlogon', 'services', 'lsass', 'svchost', 'conhost',
+    'dllhost', 'sihost', 'ctfmon', 'taskhostw', 'fontdrvhost', 'dwm',
+    'runtimebroker', 'searchhost', 'searchapp', 'searchindexer',
+    'startmenuexperiencehost', 'shellexperiencehost', 'textinputhost',
+    'backgroundtaskhost', 'applicationframehost', 'securityhealthsystray',
+    'securityhealthservice', 'msmpeng', 'nissrv', 'audiodg', 'spoolsv',
+    'wmiprvse', 'lockapp', 'useroobebroker', 'systemsettingsbroker',
+    'smartscreen', 'comppkgsrv', 'crashpad_handler', 'werfault', 'unsecapp',
+    'phoneexperiencehost', 'widgets', 'widgetservice', 'tasklist', 'netstat',
+    'cmd', 'ps', 'launchd', 'kernel_task', 'systemd', 'kthreadd',
+  ],
+)
+
+const FRIENDLY = {
+  code: 'Visual Studio Code',
+  chrome: 'Google Chrome',
+  msedge: 'Microsoft Edge',
+  msedgewebview2: 'Edge WebView',
+  firefox: 'Firefox',
+  brave: 'Brave',
+  opera: 'Opera',
+  explorer: 'File Explorer',
+  systemsettings: 'Settings',
+  node: 'Node.js',
+  claude: 'Claude',
+  discord: 'Discord',
+  spotify: 'Spotify',
+  slack: 'Slack',
+  'ms-teams': 'Microsoft Teams',
+  teams: 'Microsoft Teams',
+  zoom: 'Zoom',
+  telegram: 'Telegram',
+  whatsapp: 'WhatsApp',
+  winword: 'Word',
+  excel: 'Excel',
+  powerpnt: 'PowerPoint',
+  outlook: 'Outlook',
+  onenote: 'OneNote',
+  notepad: 'Notepad',
+  windowsterminal: 'Terminal',
+  powershell: 'PowerShell',
+  pwsh: 'PowerShell',
+  python: 'Python',
+  java: 'Java',
+  devenv: 'Visual Studio',
+  idea64: 'IntelliJ IDEA',
+  steam: 'Steam',
+  obs64: 'OBS Studio',
+  vlc: 'VLC',
+}
+
+function tidyName(image) {
+  const base = image.replace(/\.exe$/i, '')
+  return FRIENDLY[base.toLowerCase()] ?? base
+}
+
+/** One row of `tasklist /fo csv`: every field is quoted, commas inside. */
+function csvRow(line) {
+  const out = []
+  const re = /"((?:[^"]|"")*)"/g
+  let m
+  while ((m = re.exec(line))) out.push(m[1])
+  return out
+}
+
+async function listProcesses() {
+  /** image name -> resident kilobytes, summed across its processes. */
+  const usage = new Map()
+  const add = (image, kb) => {
+    if (!image || !Number.isFinite(kb) || kb <= 0) return
+    const key = image.replace(/\.exe$/i, '')
+    if (NOISE.has(key.toLowerCase())) return
+    usage.set(key, (usage.get(key) ?? 0) + kb)
+  }
+
+  if (WIN) {
+    const out = await run('tasklist', ['/fo', 'csv', '/nh'], 8000)
+    for (const line of out.split(/\r?\n/)) {
+      const cols = csvRow(line)
+      if (cols.length < 5) continue
+      // Session "Services" is background machinery, not something on screen.
+      if (cols[2].toLowerCase() === 'services') continue
+      // "123,456 K" — the separator follows the system locale, so drop
+      // everything that is not a digit.
+      add(cols[0], Number(cols[4].replace(/\D/g, '')))
+    }
+  } else {
+    const out = await run('ps', ['-axo', 'rss=,comm='])
+    for (const line of out.split('\n')) {
+      const m = line.trim().match(/^(\d+)\s+(.+)$/)
+      if (m) add(m[2].split('/').pop(), Number(m[1]))
+    }
+  }
+
+  return [...usage.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([image, kb]) => ({ name: tidyName(image), mb: Math.round(kb / 1024) }))
+}
+
+let procs = { at: 0, list: [] }
+let procsBusy = false
+
+function sampleProcs() {
+  // Listing every process is the one costly reading here, so it is refreshed
+  // at most every five seconds, never twice at once, and — like the network
+  // counters — in the background rather than while a request waits.
+  if (!procsBusy && Date.now() - procs.at >= 5000) {
+    procsBusy = true
+    listProcesses()
+      .then((list) => {
+        procs = { at: Date.now(), list }
+      })
+      .catch(() => {
+        procs = { at: Date.now(), list: procs.list }
+      })
+      .finally(() => {
+        procsBusy = false
+      })
+  }
+  return procs.list
+}
+
+/* ---------------------------------------------------------------- snapshot */
+
+/**
+ * Everything the dashboard shows, in one object. Never throws, and never
+ * waits on anything slow: the first answer after start-up may have no network
+ * figure or process list yet, and the next poll fills them in.
+ */
+export async function systemSnapshot() {
+  try {
+    const diskPct = await sampleDisk()
+    const total = os.totalmem()
+    return {
+      ok: true,
+      cpu: round1(sampleCpu()),
+      mem: round1(total ? clampPct(100 * (1 - os.freemem() / total)) : null),
+      disk: round1(diskPct),
+      net: sampleNet(),
+      procs: sampleProcs(),
+    }
+  } catch {
+    return { ok: true, cpu: null, mem: null, disk: null, net: null, procs: [] }
+  }
+}

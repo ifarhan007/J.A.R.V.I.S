@@ -136,6 +136,21 @@ export const env = {
   porcupineKey: str(import.meta.env.VITE_PICOVOICE_ACCESS_KEY) ?? '',
 }
 
+/**
+ * What the dashboard calls you, and the labels around its frame.
+ *
+ * All optional and all cosmetic — set them in .env.local. With no name set the
+ * dashboard greets you as "sir", and with no location it shows the country
+ * your time zone belongs to.
+ */
+export const profile = {
+  user: str(import.meta.env.VITE_JARVIS_USER) ?? '',
+  location: str(import.meta.env.VITE_JARVIS_LOCATION) ?? '',
+  org: str(import.meta.env.VITE_JARVIS_ORG) ?? 'Stark Industries',
+  /** Where the dashboard's BROWSER button opens a new tab. */
+  browserUrl: str(import.meta.env.VITE_JARVIS_BROWSER_URL) ?? 'https://www.google.com',
+}
+
 /** `claude-opus-5` is the strongest model; `claude-sonnet-5` trades a little
  *  quality for lower latency if you find responses feel slow on camera. */
 export const MODEL = 'claude-opus-5'

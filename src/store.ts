@@ -417,11 +417,15 @@ export const useStore = create<State>((set) => ({
 
 /** Colour identity per phase — shared by the 3D scene and the 2D HUD. */
 export const phaseColor: Record<Phase, string> = {
-  offline: '#0d4a4a',
-  boot: '#17b3b3',
-  dormant: '#12908f',
-  waking: '#5cf2ef',
-  listening: '#19d8d2',
+  // The resting states are the dashboard's blue, so the reactor and the frame
+  // around it are one colour when nothing is happening. The three working
+  // states below keep their own hues: that contrast is how you can tell at a
+  // glance that he is thinking, using a tool, or answering.
+  offline: '#0b3a5c',
+  boot: '#1a9fe0',
+  dormant: '#168fd6',
+  waking: '#7fd8ff',
+  listening: '#2cc0ff',
   thinking: '#f0a93c',
   tooling: '#a97bff',
   speaking: '#3ef2a8',
