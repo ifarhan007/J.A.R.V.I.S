@@ -352,6 +352,23 @@ async function handle(req, res, bridgePort) {
 
   /* -- no token needed: the app itself, pairing, a ticketed download ------- */
 
+  if (req.method === 'GET' && path === '/JARVIS.apk') {
+    // The app itself, so a phone on the private network can fetch it with its
+    // browser. Nothing secret in it: it holds no address and no token.
+    try {
+      const apk = await readFile(resolvePath(HERE, '..', 'JARVIS.apk'))
+      res.writeHead(200, {
+        'content-type': 'application/vnd.android.package-archive',
+        'content-disposition': 'attachment; filename="JARVIS.apk"',
+        'content-length': apk.length,
+      })
+      return res.end(apk)
+    } catch {
+      res.writeHead(404)
+      return res.end('The app has not been built yet.')
+    }
+  }
+
   if (req.method === 'GET' && !path.startsWith('/api/') && !path.startsWith('/dl/')) {
     return serveStatic(req, res, path)
   }
