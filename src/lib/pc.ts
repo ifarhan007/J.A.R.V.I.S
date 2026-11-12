@@ -1,0 +1,37 @@
+import { BACKEND, BRIDGE_HTTP_URL } from '../config'
+import { useStore } from '../store'
+
+/**
+ * The dashboard's hands on the computer.
+ *
+ * A page cannot open a program or lock a screen, so these go to the bridge,
+ * which can (bridge/pc.mjs) — and only does when the owner of the machine has
+ * set JARVIS_PC_CONTROL=1. The set of actions is fixed on that side; this is
+ * just the messenger.
+ */
+export type PcKind = 'app' | 'folder' | 'website' | 'settings' | 'volume' | 'power'
+
+export type PcResult = { ok: boolean; message: string }
+
+export async function pc(kind: PcKind, value: string, extra?: number): Promise<PcResult> {
+  if (BACKEND !== 'bridge') {
+    return report({ ok: false, message: 'PC control needs the bridge running.' })
+  }
+  try {
+    const res = await fetch(`${BRIDGE_HTTP_URL}/pc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind, value, extra }),
+      signal: AbortSignal.timeout(12000),
+    })
+    return report((await res.json()) as PcResult)
+  } catch {
+    return report({ ok: false, message: 'The bridge did not answer.' })
+  }
+}
+
+/** A failure belongs where the user is already looking: the status bar. */
+function report(result: PcResult): PcResult {
+  useStore.getState().setError(result.ok ? null : result.message)
+  return result
+}

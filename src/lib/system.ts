@@ -20,6 +20,10 @@ export type SystemStats = {
   net: { down: number; up: number } | null
   /** Heaviest applications, largest first. */
   procs: { name: string; mb: number }[]
+  /** Seconds since the machine started. */
+  uptime?: number
+  /** Whether the bridge will act on the machine (JARVIS_PC_CONTROL=1). */
+  pc?: boolean
 }
 
 export type SystemFeed = {

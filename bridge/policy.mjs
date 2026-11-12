@@ -153,6 +153,12 @@ export function decideTool(name, allowWrites = false) {
     // indicator the user can see for as long as it is live.
     if (server === 'jarvis_eyes') return true
 
+    // The PC controls gate themselves the way the browser server does: the
+    // server is only built when JARVIS_PC_CONTROL=1, so a call that reaches
+    // here is one the owner of the machine has already switched on. Its tools
+    // are a fixed list of named actions — there is no shell behind them.
+    if (server === 'jarvis_pc') return true
+
     const tool = mcpToolOf(name)
     if (EFFECTFUL_VERB.test(tool) && !VETO_EXEMPT.has(`${server}__${tool}`)) {
       return allowWrites

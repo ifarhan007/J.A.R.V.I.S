@@ -5,6 +5,7 @@ import {
   TTS_ENGINE,
   KOKORO_VOICE,
   BRIDGE_HTTP_URL,
+  VOICE_STYLE,
 } from '../config'
 import * as kokoro from './kokoro'
 import { caps } from './capabilities'
@@ -162,7 +163,45 @@ const MAX_UNSPOKEN = 220
 // Voice selection
 // ---------------------------------------------------------------------------
 
-const VOICE_PREF_KEY = 'jarvis.voice'
+// Kept per style, so a voice picked for the butler is not resurrected as the
+// "saved choice" after switching to the warm voice, and the other way round.
+const VOICE_PREF_KEY = VOICE_STYLE === 'warm' ? 'jarvis.voice.warm' : 'jarvis.voice'
+
+/**
+ * The warm style's ranking: a female voice that sounds like a person.
+ *
+ * Quality matters more than accent here. Edge's "Online (Natural)" voices are
+ * neural and streamed, and they are in a different league from anything that
+ * ships with Windows — so they lead, with the gentlest of them first. Chrome
+ * has none of those; its own Google voices come next, then the installed
+ * Microsoft and macOS ones.
+ */
+function scoreWarm(v: SpeechSynthesisVoice): number {
+  const n = v.name.toLowerCase()
+  let s = 0
+
+  if (/\b(aria|jenny|sonia|libby|ava|emma|michelle)\b/.test(n)) s += 90
+  else if (/\b(natasha|clara|neerja|molly|maisie|ana|sara|nancy|amber|ashley|cora|elizabeth|jane)\b/.test(n)) s += 70
+  else if (n.includes('google uk english female')) s += 75
+  else if (n.includes('google us english')) s += 65
+  else if (/\b(samantha|serena|kate|karen|moira|tessa|fiona|allison|susan|zoe|flo|shelley|sandy)\b/.test(n)) s += 70
+  else if (/\b(zira|hazel|susan|heera|catherine)\b/.test(n)) s += 55
+
+  if (n.includes('natural')) s += 60
+  if (n.includes('premium')) s += 30
+  else if (n.includes('enhanced')) s += 20
+
+  if (/^en/i.test(v.lang)) s += 5
+
+  // Male voices, and the novelty set.
+  if (/\b(david|mark|george|james|ryan|guy|davis|tony|jason|eric|brian|andrew|christopher|roger|steffan|thomas|william|daniel|oliver|arthur|liam|connor|richard|ravi|prabhat)\b/.test(n) || /\bmale\b/.test(n)) {
+    s -= 200
+  }
+  if (/grandma|grandpa|bubbles|jester|bells|boing|whisper|zarvox|superstar|trinoids|wobble|bahh|organ|cellos|bad news|good news/.test(n)) {
+    s -= 200
+  }
+  return s
+}
 
 /**
  * Rank installed voices by how close they are to the character: a British
@@ -174,6 +213,7 @@ const VOICE_PREF_KEY = 'jarvis.voice'
  * Voice → Manage Voices) and once installed it appears here automatically.
  */
 function score(v: SpeechSynthesisVoice): number {
+  if (VOICE_STYLE === 'warm') return scoreWarm(v)
   const n = v.name.toLowerCase()
   let s = 0
 
@@ -481,11 +521,13 @@ export function createSpeaker(): Speaker {
       // Deliberate, and deliberately invariant — the character's pace does not
       // change with stakes, and that steadiness is most of the effect. This
       // lands around 130 wpm, below the median for film dialogue.
-      u.rate = 0.92
+      u.rate = VOICE_STYLE === 'warm' ? 0.96 : 0.92
       // Mid-baritone, and *not* pushed lower for gravitas. The voice is
       // clarity-weighted rather than chest-weighted; dropping it further reads
       // as a film-trailer voiceover, which is the wrong character entirely.
-      u.pitch = 0.95
+      // The warm voice is left at its natural pitch: the neural voices carry
+      // their own inflection and bending them only makes them sound synthetic.
+      u.pitch = VOICE_STYLE === 'warm' ? 1 : 0.95
 
       // speechSynthesis exposes no amplitude, so drive the reactor from a
       // synthetic envelope. It only has to look like speech, not match it.

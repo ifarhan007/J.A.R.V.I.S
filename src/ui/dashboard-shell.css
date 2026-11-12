@@ -1,0 +1,316 @@
+/* ===========================================================================
+   Dashboard, second layer — the pieces that make it a shell for the machine
+   rather than a picture of one: the launchpad, the command bar, the power
+   controls, and the finish on top of the frame in dashboard.css.
+
+   Loaded after dashboard.css and written as refinements of it, so that file
+   still describes the layout and this one describes the feel.
+   =========================================================================== */
+
+/* ---------------------------------------------------------------- backdrop */
+
+/* A faint engineering grid that fades out toward the middle, so the reactor
+   sits in clear space and the panels sit on something. */
+.dash::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(color-mix(in srgb, var(--dash) 7%, transparent) 1px, transparent 1px) 0 0 / 3.2em 3.2em,
+    linear-gradient(90deg, color-mix(in srgb, var(--dash) 7%, transparent) 1px, transparent 1px) 0 0 / 3.2em 3.2em;
+  -webkit-mask-image: radial-gradient(ellipse 46% 52% at 50% 46%, transparent 55%, #000 100%);
+  mask-image: radial-gradient(ellipse 46% 52% at 50% 46%, transparent 55%, #000 100%);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+/* A soft pool of light behind the reactor, tinted by what he is doing. */
+.dash::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: var(--core-y);
+  width: 86vh;
+  height: 86vh;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 16%, transparent), transparent 62%);
+  transition: background 800ms ease;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------------ bezel */
+
+.dash-reticle {
+  position: absolute;
+  left: 50%;
+  top: var(--core-y);
+  /* Just outside the reactor's rim, and never wider than the gap between the
+     two columns. */
+  width: min(68vh, calc(100vw - 2 * var(--col-w) - 5em));
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  overflow: visible;
+  pointer-events: none;
+}
+.dash-reticle path {
+  fill: none;
+  stroke: var(--dash);
+  stroke-width: 0.5;
+  vector-effect: non-scaling-stroke;
+}
+.rt-ticks {
+  opacity: 0.55;
+  transform-origin: 0 0;
+  animation: rtTurn 240s linear infinite;
+}
+.rt-ticks .rt-major { stroke-width: 1.4; opacity: 1 }
+.rt-arcs {
+  transform-origin: 0 0;
+  animation: rtTurn 60s linear infinite reverse;
+  filter: drop-shadow(0 0 4px var(--dash-glow));
+}
+.rt-arcs path {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke 600ms ease;
+}
+.rt-marks path { stroke: var(--dash-hi); stroke-width: 1.2; opacity: 0.8 }
+@keyframes rtTurn {
+  to { transform: rotate(360deg) }
+}
+
+/* ------------------------------------------------------------ command bar */
+
+.dash-wave { bottom: calc(var(--edge) + var(--bar-h) + 4.9em) }
+
+.dash-cmd {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--edge) + var(--bar-h) + 1em);
+  transform: translateX(-50%);
+  width: min(34vw, 34em);
+  height: 3em;
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  padding: 0 0.5em 0 1.1em;
+  border: 1px solid var(--dash-line);
+  border-radius: 1.5em;
+  background: rgba(2, 13, 26, 0.82);
+  box-shadow: 0 0 22px color-mix(in srgb, var(--dash) 16%, transparent), inset 0 0 18px var(--dash-soft);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+.dash-cmd:focus-within {
+  border-color: var(--dash);
+  box-shadow: 0 0 30px color-mix(in srgb, var(--dash) 40%, transparent), inset 0 0 18px var(--dash-soft);
+}
+.dash-cmd[data-busy='1'] { border-color: var(--accent) }
+.dash-cmd-prompt {
+  font-weight: 600;
+  color: var(--dash);
+  opacity: 0.9;
+}
+.dash-cmd input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: #eaf8ff;
+  font: inherit;
+  font-size: 1.04em;
+  letter-spacing: 0.03em;
+  text-transform: none;
+  caret-color: var(--dash);
+}
+.dash-cmd input::placeholder {
+  color: var(--dash-hi);
+  opacity: 0.5;
+  letter-spacing: 0.08em;
+}
+.dash-cmd button {
+  flex: none;
+  width: 2.2em;
+  height: 2.2em;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--dash-line);
+  border-radius: 50%;
+  background: var(--dash-soft);
+  color: var(--dash);
+  font: inherit;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+.dash-cmd button .ico { font-size: 1.15em }
+.dash-cmd button:hover,
+.dash-cmd button:focus-visible {
+  outline: none;
+  background: var(--dash);
+  color: #021019;
+}
+
+/* ---------------------------------------------------------------- panels */
+
+/* A sheen across the top edge and a rule under the title: the two details
+   that make a flat rectangle read as a lit pane of glass. */
+.dp-frame::after {
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--dash) 11%, transparent), transparent 22%),
+    linear-gradient(160deg, rgba(4, 22, 42, 0.95), rgba(1, 8, 17, 0.97));
+}
+.dp-head::after {
+  content: '';
+  position: absolute;
+  left: 1.3em;
+  right: 1.1em;
+  bottom: -0.1em;
+  height: 1px;
+  background: linear-gradient(90deg, var(--dash-line), transparent 70%);
+  opacity: 0.6;
+}
+.dp-rule { display: none }
+.dp-chev {
+  width: 0.34em;
+  height: 1em;
+  overflow: hidden;
+  color: transparent;
+  background: var(--dash);
+  box-shadow: 0 0 8px var(--dash);
+}
+.dp-body { padding-top: 0.8em }
+.dp { animation: dpIn 700ms cubic-bezier(0.2, 0.7, 0.2, 1) both }
+.dash-right .dp { --from: 2em }
+.dp:nth-child(2) { animation-delay: 90ms }
+.dp:nth-child(3) { animation-delay: 180ms }
+@keyframes dpIn {
+  from { opacity: 0; transform: translateX(var(--from, -2em)) }
+}
+
+/* -- overview: five rows now ---------------------------------------------- */
+
+.dash-overview { flex: 1.4 1 0 }
+.do-rows { gap: 0.58em 0.8em }
+
+/* -- launchpad ------------------------------------------------------------ */
+
+.dash-quick-wide { flex: 1.55 1 0 }
+.dash-quick-wide .dq-grid {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 0.65em;
+}
+.dash-quick-wide .dq-tile {
+  gap: 0.45em;
+  padding: 0.2em;
+}
+.dash-quick-wide .dq-tile .ico { font-size: 2.3em }
+.dq-tile {
+  border-radius: 0.5em;
+  position: relative;
+}
+.dq-tile:hover { transform: translateY(-1px) }
+.dq-tile:active { transform: translateY(0) }
+
+/* -- processes: each row carries its share of the heaviest one ----------- */
+
+.dpr-list li {
+  position: relative;
+  padding-bottom: 0.3em;
+}
+.dpr-list li::after {
+  content: '';
+  position: absolute;
+  left: 2.6em;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--dash) var(--share, 0%), var(--dash-soft) var(--share, 0%));
+  opacity: 0.75;
+  transition: background 600ms ease;
+}
+
+/* ------------------------------------------------------------- power bar */
+
+.dash-bottom { grid-template-columns: 21% 1fr 36% }
+.db-tag {
+  gap: 0.9em;
+  pointer-events: auto;
+}
+.db-tag-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-right: 0.4em;
+  opacity: 0.85;
+}
+.db-power {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+}
+.db-pbtn {
+  flex: none;
+  height: 2.3em;
+  min-width: 2.3em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  padding: 0 0.55em;
+  border: 1px solid var(--dash-line);
+  border-radius: 0.5em;
+  background: color-mix(in srgb, var(--dash) 8%, transparent);
+  color: var(--dash);
+  font: inherit;
+  font-size: 0.92em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+.db-pbtn .ico { font-size: 1.3em }
+.db-pbtn:hover,
+.db-pbtn:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--dash) 24%, transparent);
+  color: #eaf8ff;
+}
+.db-pbtn[data-armed='1'],
+.db-pbtn-cancel {
+  border-color: #ffb547;
+  background: color-mix(in srgb, #ffb547 18%, transparent);
+  color: #ffd9a0;
+  animation: pbArm 900ms ease-in-out infinite;
+}
+@keyframes pbArm {
+  50% { box-shadow: 0 0 16px color-mix(in srgb, #ffb547 55%, transparent) }
+}
+.db-power-note {
+  font-size: 0.86em;
+  color: #ffd9a0;
+  white-space: nowrap;
+}
+
+/* ----------------------------------------------------------------- narrower */
+
+@media (max-width: 1250px) {
+  .db-tag-text { display: none }
+}
+@media (max-width: 980px), (max-aspect-ratio: 5 / 4) {
+  .dash-reticle { display: none }
+  .dash-cmd { width: min(92vw, 34em); bottom: calc(var(--edge) + var(--bar-h) + 13em) }
+  .dash::before { display: none }
+  .db-tag { display: flex }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rt-ticks,
+  .rt-arcs,
+  .dp,
+  .db-pbtn[data-armed='1'],
+  .db-pbtn-cancel { animation: none }
+}

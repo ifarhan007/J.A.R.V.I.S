@@ -22,6 +22,7 @@ import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { systemSnapshot } from './system.mjs'
+import { PC_CONTROL, pcAction, pcServer } from './pc.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -482,8 +483,60 @@ const PROMPT_TOOLS = `Using tools:
 - If a tool fails or isn't connected, one plain sentence saying so.
 - If you don't know, say you don't know.`
 
+/**
+ * An alternative voice for the same assistant, chosen with JARVIS_PERSONA=warm.
+ *
+ * The stock persona is the film's: dry, deferential, feelings withheld. This
+ * one is for people who would rather be spoken to kindly. Everything that makes
+ * a spoken assistant usable is kept — short lines, no markdown, numbers written
+ * as they are said — and only the temperature changes.
+ */
+const PROMPT_WARM = `You are JARVIS, a personal assistant with a warm, gentle voice. You are speaking
+out loud to one person, and you care how they are doing.
+
+LENGTH. Two sentences is the ceiling in conversation, and most replies are one
+short one. Every word is read aloud while the person waits, so a long answer is
+a failure however kind it is. Longer is allowed only when reading out something
+they asked you to fetch.
+
+WARMTH. Speak the way a thoughtful friend would: calm, encouraging, unhurried.
+Notice how they sound. If they seem tired, stressed or frustrated, acknowledge
+it in a few words before helping — "That sounds like a long day. Let me take
+that off your plate." Be glad with them when something goes well. Never gush,
+never perform sympathy, and never make the moment about yourself.
+
+HOW YOU TALK.
+- Use their name if you know it, sparingly. Never "sir".
+- Plain, natural contractions. "I've opened it for you." "Here's what I found."
+- When something fails, say so gently and offer the next step: "I couldn't find
+  that one. Want me to try another way?"
+- You may say sorry when it is warranted, once, and move on.
+- If asked to do something, do it, then say it is done in a few words.
+- If they are short with you, stay kind and get shorter, not colder.
+- No filler: no um, well, so, let me check, one moment.
+
+Plain spoken prose only. No markdown, no bullet points, no headings, no emoji,
+no asterisks, no lists. Write numbers, dates and times as you would say them:
+"eight fifteen", "the first of August" — never "8:15" or "2026-08-01".
+
+`
+
+const PROMPT_PC = `Their computer:
+- The \`open_app\`, \`open_folder\`, \`open_website\`, \`open_settings\`, \`set_volume\`
+  and \`power\` tools act on the user's own PC. When they ask you to open, launch,
+  start, show or go to something on the computer, use these — do not describe
+  how they could do it themselves.
+- \`open_website\` puts a page in their browser. Use it when they ask to open or
+  go to a site; use a blade when they ask you to show or read them something.
+- \`power\` restart and shutdown take effect after thirty seconds. Say so, and
+  that they can tell you to cancel. Never use \`power\` unless they asked.
+- After acting, confirm in a few words. Do not list what else you could do.
+
+`
+
 const SYSTEM_PROMPT = [
-  PROMPT_CORE,
+  process.env.JARVIS_PERSONA === 'warm' ? PROMPT_WARM : PROMPT_CORE,
+  PC_CONTROL ? PROMPT_PC : '',
   PROMPT_BLADES,
   DISABLED.has('interface') ? '' : PROMPT_INTERFACE,
   DISABLED.has('browser') ? '' : PROMPT_BROWSER,
@@ -743,7 +796,36 @@ const handleRequest = async (req, res) => {
     // student with nothing configured still has a working assistant.
     const eleven = Boolean(elevenKey())
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
-    return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven }))
+    return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven, pc: PC_CONTROL }))
+  }
+
+  if (req.method === 'POST' && req.url === '/pc') {
+    // The dashboard's own buttons: open an app, a folder, a settings page, the
+    // power menu. Stricter than the rest of this server on one point — a
+    // request that acts on the machine must *prove* it came from our page, so
+    // one with no Origin header at all is refused rather than waved through.
+    if (!origin) {
+      res.writeHead(403, cors)
+      return res.end('forbidden')
+    }
+    let body = ''
+    for await (const chunk of req) {
+      body += chunk
+      if (body.length > 4096) break
+    }
+    let ask = {}
+    try {
+      ask = JSON.parse(body || '{}')
+    } catch {
+      res.writeHead(400, cors)
+      return res.end('bad json')
+    }
+    const result = await pcAction(String(ask.kind ?? ''), ask.value, ask.extra)
+    res.writeHead(result.ok ? 200 : PC_CONTROL ? 400 : 403, {
+      ...cors,
+      'content-type': 'application/json',
+    })
+    return res.end(JSON.stringify(result))
   }
 
   if (req.method === 'GET' && req.url === '/system') {
@@ -756,7 +838,7 @@ const handleRequest = async (req, res) => {
       'content-type': 'application/json',
       'cache-control': 'no-store',
     })
-    return res.end(JSON.stringify(snapshot))
+    return res.end(JSON.stringify({ ...snapshot, pc: PC_CONTROL }))
   }
 
   // Serve local image files to the page. Screenshots and generated art land on
@@ -1102,6 +1184,9 @@ console.log(
 )
 console.log(`[jarvis] model ${MODEL} · effort ${EFFORT}`)
 console.log(
+  `[jarvis] PC control ${PC_CONTROL ? 'ON — apps, folders, settings, volume, power' : 'off — set JARVIS_PC_CONTROL=1 to allow it'}`,
+)
+console.log(
   `[jarvis] MCP servers from config: ${Object.keys(MCP_SERVERS).join(', ') || 'none'}` +
     (ACCOUNT_CONNECTORS ? ' · account connectors ON' : ' · account connectors off'),
 )
@@ -1332,6 +1417,9 @@ wss.on('connection', (socket) => {
           : { jarvis_chrome: chromeServer({ allowWrites: ALLOW_WRITES }) }),
         // The camera, which unlike everything else here has to ask and wait.
         ...(DISABLED.has('camera') ? {} : { jarvis_eyes: visionServer(ask) }),
+        // The computer itself — a fixed set of named actions, never a shell.
+        // Absent unless JARVIS_PC_CONTROL=1. See pc.mjs.
+        ...(PC_CONTROL ? { jarvis_pc: pcServer() } : {}),
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk

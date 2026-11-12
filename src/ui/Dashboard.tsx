@@ -3,10 +3,12 @@ import { useStore, type Phase } from '../store'
 import { BACKEND, profile } from '../config'
 import { formatRate, useSystem, type SystemStats } from '../lib/system'
 import { actions, toggleDiagnostics } from '../lib/actions'
+import { pc } from '../lib/pc'
 import { DecodeText } from './DecodeText'
 import { Suggestions } from './Suggestions'
 import { LAND_PATH, MAP_H, MAP_W, localPlace, project, type Place } from './worldmap'
 import './dashboard.css'
+import './dashboard-shell.css'
 
 /**
  * The dashboard: the frame of panels around the reactor.
@@ -69,11 +71,47 @@ function clockParts(now: Date): [string, string] {
 
 /* ------------------------------------------------------------------- icons */
 
-type IconName = 'files' | 'browser' | 'settings' | 'power' | 'mic' | 'link'
+type IconName =
+  | 'files'
+  | 'browser'
+  | 'settings'
+  | 'power'
+  | 'mic'
+  | 'link'
+  | 'download'
+  | 'note'
+  | 'calc'
+  | 'tasks'
+  | 'lock'
+  | 'sleep'
+  | 'restart'
+  | 'full'
+  | 'send'
+  | 'pulse'
 
 function Icon({ name }: { name: IconName }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" aria-hidden="true">
+      {name === 'download' && <path d="M12 3v11.5M7 10l5 5 5-5M3.5 16.5v4h17v-4" />}
+      {name === 'note' && <path d="M6 2.8h8.5l4 4v14.4H6zM14 2.8v4.4h4.4M9 11.5h6.5M9 15h6.5" />}
+      {name === 'calc' && (
+        <>
+          <rect x="5" y="2.8" width="14" height="18.4" rx="1.6" />
+          <path d="M8 6.6h8M8.4 11.5h.2M12 11.5h.2M15.6 11.5h.2M8.4 14.8h.2M12 14.8h.2M15.6 14.8h.2M8.4 18h.2M12 18h.2M15.6 18h.2" />
+        </>
+      )}
+      {name === 'tasks' && <path d="M3 20.5h18M6 20.5v-6M10.5 20.5V8M15 20.5v-9M19.5 20.5V4.5" />}
+      {name === 'lock' && (
+        <>
+          <rect x="5" y="10.5" width="14" height="10.5" rx="1.6" />
+          <path d="M8 10.5V7.4a4 4 0 0 1 8 0v3.1M12 14.6v2.6" />
+        </>
+      )}
+      {name === 'sleep' && <path d="M19.5 14.2A8.2 8.2 0 0 1 9.8 4.5a8.2 8.2 0 1 0 9.7 9.7z" />}
+      {name === 'restart' && <path d="M19.6 12a7.6 7.6 0 1 1-2.4-5.5M19.8 3.4v4.2h-4.2" />}
+      {name === 'full' && <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />}
+      {name === 'send' && <path d="M4 12h15M13 6l6 6-6 6" />}
+      {name === 'pulse' && <path d="M2.5 12h4l2.2-6 3.6 12 2.6-8 1.6 2h5" />}
       {name === 'files' && (
         <>
           <path d="M2.5 6.5h7l2 2.2h10v10.8h-19z" />
@@ -243,7 +281,16 @@ function Helm() {
   )
 }
 
-function Overview({ place }: { place: Place }) {
+/** 11520 -> "3h 12m"; a machine up for days reads in days. */
+function formatUptime(seconds: number | undefined): string {
+  if (seconds == null) return '—'
+  const d = Math.floor(seconds / 86400)
+  const h = Math.floor((seconds % 86400) / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`
+}
+
+function Overview({ place, stats }: { place: Place; stats: SystemStats | null }) {
   const phase = useStore((s) => s.phase)
   const location = profile.location || place.country || place.city
 
@@ -257,11 +304,14 @@ function Overview({ place }: { place: Place }) {
             {STATUS[phase]}
           </dd>
           <dt>Mode</dt>
-          <dd>Assistant</dd>
+          {/* Says what he is actually allowed to do, not what sounds good. */}
+          <dd>{stats?.pc ? 'Operator' : 'Assistant'}</dd>
           <dt>User</dt>
           <dd>{profile.user || 'Guest'}</dd>
           <dt>Location</dt>
           <dd>{location}</dd>
+          <dt>Uptime</dt>
+          <dd>{formatUptime(stats?.uptime)}</dd>
         </dl>
       </div>
     </Panel>
@@ -270,36 +320,40 @@ function Overview({ place }: { place: Place }) {
 
 /* ------------------------------------------------------------ quick access */
 
-function QuickAccess() {
-  const tiles: { icon: IconName; label: string; hint: string; run: () => void }[] = [
-    {
-      icon: 'files',
-      label: 'Files',
-      hint: 'Ask JARVIS to list the files in his workspace',
-      run: () => actions.ask('Show me the files in my workspace folder.'),
-    },
-    {
-      icon: 'browser',
-      label: 'Browser',
-      hint: 'Open a new browser tab',
-      run: () => window.open(profile.browserUrl, '_blank', 'noopener,noreferrer'),
-    },
-    {
-      icon: 'settings',
-      label: 'Settings',
-      hint: 'Open the diagnostics panel',
-      run: toggleDiagnostics,
-    },
-    {
-      icon: 'power',
-      label: 'Shutdown',
-      hint: 'Stand JARVIS down to standby',
-      run: () => actions.standDown(),
-    },
-  ]
+function QuickAccess({ operator }: { operator: boolean }) {
+  // With PC control on, each tile opens the real thing on this computer. With
+  // it off the bridge will refuse, so the tiles fall back to what a page can
+  // do by itself rather than sitting there as buttons that only raise errors.
+  const tiles: { icon: IconName; label: string; hint: string; run: () => void }[] = operator
+    ? [
+        { icon: 'files', label: 'Files', hint: 'Open File Explorer', run: () => void pc('folder', 'home') },
+        { icon: 'browser', label: 'Browser', hint: 'Open your browser', run: () => void pc('website', profile.browserUrl) },
+        { icon: 'settings', label: 'Settings', hint: 'Open Windows Settings', run: () => void pc('settings', 'home') },
+        { icon: 'download', label: 'Downloads', hint: 'Open your Downloads folder', run: () => void pc('folder', 'downloads') },
+        { icon: 'note', label: 'Notepad', hint: 'Open Notepad', run: () => void pc('app', 'notepad') },
+        { icon: 'calc', label: 'Calculator', hint: 'Open Calculator', run: () => void pc('app', 'calculator') },
+        { icon: 'tasks', label: 'Tasks', hint: 'Open Task Manager', run: () => void pc('app', 'task manager') },
+        { icon: 'pulse', label: 'Diagnose', hint: 'Voice diagnostics panel', run: toggleDiagnostics },
+      ]
+    : [
+        {
+          icon: 'files',
+          label: 'Files',
+          hint: 'Ask JARVIS to list the files in his workspace',
+          run: () => actions.ask('Show me the files in my workspace folder.'),
+        },
+        {
+          icon: 'browser',
+          label: 'Browser',
+          hint: 'Open a new browser tab',
+          run: () => window.open(profile.browserUrl, '_blank', 'noopener,noreferrer'),
+        },
+        { icon: 'pulse', label: 'Diagnose', hint: 'Voice diagnostics panel', run: toggleDiagnostics },
+        { icon: 'sleep', label: 'Standby', hint: 'Stand JARVIS down', run: () => actions.standDown() },
+      ]
 
   return (
-    <Panel title="Quick Access" className="dash-quick">
+    <Panel title="Quick Access" className={`dash-quick${operator ? ' dash-quick-wide' : ''}`}>
       <div className="dq-grid">
         {tiles.map((t) => (
           <button
@@ -524,6 +578,7 @@ function WorldClock({ place }: { place: Place }) {
 
 function Processes({ stats }: { stats: SystemStats | null }) {
   const rows = stats?.procs.slice(0, 4) ?? []
+  const peak = Math.max(1, ...rows.map((p) => p.mb))
   return (
     <Panel title="Active Processes" className="dash-procs">
       {rows.length === 0 ? (
@@ -531,7 +586,7 @@ function Processes({ stats }: { stats: SystemStats | null }) {
       ) : (
         <ul className="dpr-list">
           {rows.map((p) => (
-            <li key={p.name}>
+            <li key={p.name} style={{ ['--share' as string]: `${(p.mb / peak) * 100}%` }}>
               <span className="dpr-glyph" aria-hidden="true">
                 {p.name.charAt(0)}
               </span>
@@ -622,22 +677,227 @@ function Waveform() {
   return <canvas ref={ref} className="dash-wave" aria-hidden="true" />
 }
 
-function Centre() {
+/** Sixty graduations, every fifth one longer — a bezel for the reactor. */
+const TICKS = Array.from({ length: 60 }, (_, i) => i)
+
+/**
+ * The instrument rings around the reactor. Pure decoration, and honest about
+ * it: nothing here pretends to be a reading. It turns slowly at rest and
+ * faster while he is working, so the frame itself shows effort.
+ */
+function Reticle() {
+  return (
+    <svg className="dash-reticle" viewBox="-100 -100 200 200" aria-hidden="true">
+      <g className="rt-ticks">
+        {TICKS.map((i) => (
+          <path
+            key={i}
+            d={i % 5 === 0 ? 'M0 -98V-92' : 'M0 -98V-95.5'}
+            transform={`rotate(${i * 6})`}
+            className={i % 5 === 0 ? 'rt-major' : undefined}
+          />
+        ))}
+      </g>
+      <g className="rt-arcs">
+        <path d="M-88.6 -15.6A90 90 0 0 1 -57.9 -68.9" />
+        <path d="M57.9 -68.9A90 90 0 0 1 88.6 -15.6" />
+        <path d="M88.6 15.6A90 90 0 0 1 57.9 68.9" />
+        <path d="M-57.9 68.9A90 90 0 0 1 -88.6 15.6" />
+      </g>
+      <g className="rt-marks">
+        <path d="M-6 -86H6M0 -86V-80" />
+        <path d="M-6 86H6M0 86V80" />
+        <path d="M-86 -6V6M-86 0H-80" />
+        <path d="M86 -6V6M86 0H80" />
+      </g>
+    </svg>
+  )
+}
+
+/**
+ * Typing as an equal to speaking.
+ *
+ * A voice interface with no keyboard path is unusable in a quiet room, with a
+ * bad microphone, or for anything you would rather not say out loud. Whatever
+ * is typed here goes down exactly the same road as a spoken turn.
+ */
+function CommandBar() {
   const phase = useStore((s) => s.phase)
+  const [text, setText] = useState('')
+
+  const submit = () => {
+    const said = text.trim()
+    if (!said) return
+    setText('')
+    actions.ask(said)
+  }
+
+  return (
+    <form
+      className="dash-cmd"
+      data-busy={isBusy(phase) ? '1' : '0'}
+      onSubmit={(e) => {
+        e.preventDefault()
+        submit()
+      }}
+    >
+      <span className="dash-cmd-prompt" aria-hidden="true">
+        &gt;
+      </span>
+      <input
+        type="text"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        // Escape hands the keyboard back to the page, where Space means talk.
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') e.currentTarget.blur()
+        }}
+        placeholder={
+          phase === 'dormant' || phase === 'waking'
+            ? 'Type a command, or say “Hey Jarvis”'
+            : `${TAGLINE[phase]}…`
+        }
+        aria-label="Type a command for JARVIS"
+        spellCheck={false}
+        autoComplete="off"
+        maxLength={400}
+      />
+      <button type="submit" title="Send" aria-label="Send">
+        <Icon name="send" />
+      </button>
+    </form>
+  )
+}
+
+function Centre() {
   const reactor = useStore((s) => s.ui.reactor.visible)
 
   return (
     <>
+      {reactor && <Reticle />}
       {reactor && <div className="dash-mark">J.A.R.V.I.S.</div>}
       <Waveform />
-      <div className="dash-tagline">{TAGLINE[phase]}</div>
+      <CommandBar />
     </>
+  )
+}
+
+/* ------------------------------------------------------------------- power */
+
+type PowerKind = 'lock' | 'sleep' | 'restart' | 'shutdown'
+
+const POWER: { kind: PowerKind; icon: IconName; label: string; confirm: boolean }[] = [
+  { kind: 'lock', icon: 'lock', label: 'Lock', confirm: false },
+  { kind: 'sleep', icon: 'sleep', label: 'Sleep', confirm: true },
+  { kind: 'restart', icon: 'restart', label: 'Restart', confirm: true },
+  { kind: 'shutdown', icon: 'power', label: 'Shut down', confirm: true },
+]
+
+/**
+ * Lock, sleep, restart, shut down.
+ *
+ * The three that end your session take two presses: the first arms the button
+ * and says so, the second — within four seconds — does it. Restart and shut
+ * down then wait thirty seconds, with a cancel button here and Windows' own
+ * warning on screen. A stray click on a decorative-looking dashboard should
+ * never be able to turn the computer off.
+ */
+function PowerCluster() {
+  const [armed, setArmed] = useState<PowerKind | null>(null)
+  const [pending, setPending] = useState<PowerKind | null>(null)
+  const timers = useRef<{ arm?: ReturnType<typeof setTimeout>; pend?: ReturnType<typeof setTimeout> }>({})
+
+  useEffect(() => {
+    const t = timers.current
+    return () => {
+      clearTimeout(t.arm)
+      clearTimeout(t.pend)
+    }
+  }, [])
+
+  const press = async (kind: PowerKind, confirm: boolean) => {
+    if (confirm && armed !== kind) {
+      setArmed(kind)
+      clearTimeout(timers.current.arm)
+      timers.current.arm = setTimeout(() => setArmed(null), 4000)
+      return
+    }
+    setArmed(null)
+    const result = await pc('power', kind)
+    if (result.ok && (kind === 'restart' || kind === 'shutdown')) {
+      setPending(kind)
+      clearTimeout(timers.current.pend)
+      timers.current.pend = setTimeout(() => setPending(null), 30000)
+    }
+  }
+
+  if (pending) {
+    return (
+      <div className="db-power">
+        <span className="db-power-note">
+          {pending === 'shutdown' ? 'Shutting down' : 'Restarting'} in 30 seconds
+        </span>
+        <button
+          type="button"
+          className="db-pbtn db-pbtn-cancel"
+          onClick={async (e) => {
+            e.currentTarget.blur()
+            await pc('power', 'cancel')
+            clearTimeout(timers.current.pend)
+            setPending(null)
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="db-power">
+      {POWER.map((p) => (
+        <button
+          key={p.kind}
+          type="button"
+          className="db-pbtn"
+          data-armed={armed === p.kind ? '1' : '0'}
+          title={armed === p.kind ? `Press again to ${p.label.toLowerCase()}` : p.label}
+          aria-label={p.label}
+          onClick={(e) => {
+            e.currentTarget.blur()
+            void press(p.kind, p.confirm)
+          }}
+        >
+          <Icon name={p.icon} />
+          {armed === p.kind && <span>Confirm {p.label.toLowerCase()}?</span>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Fills the whole screen, which is most of what makes this feel like a shell. */
+function FullscreenButton() {
+  return (
+    <button
+      type="button"
+      className="db-pbtn"
+      title="Full screen (F11)"
+      aria-label="Toggle full screen"
+      onClick={(e) => {
+        e.currentTarget.blur()
+        if (document.fullscreenElement) void document.exitFullscreen()
+        else void document.documentElement.requestFullscreen().catch(() => {})
+      }}
+    >
+      <Icon name="full" />
+    </button>
   )
 }
 
 /* -------------------------------------------------------------- bottom bar */
 
-function BottomBar({ online }: { online: boolean }) {
+function BottomBar({ online, operator }: { online: boolean; operator: boolean }) {
   const error = useStore((s) => s.error)
   const voice = useStore((s) => s.voice)
   const linkText = online ? 'Connected' : BACKEND === 'bridge' ? 'Bridge offline' : 'Offline'
@@ -683,14 +943,11 @@ function BottomBar({ online }: { online: boolean }) {
       </div>
 
       <div className="db-tag">
-        <span>
+        <span className="db-tag-text">
           {profile.org} <em>{'//'}</em> J.A.R.V.I.S. v5.0
         </span>
-        <span className="db-slashes" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
+        {operator && <PowerCluster />}
+        <FullscreenButton />
       </div>
     </footer>
   )
@@ -704,6 +961,7 @@ export function Dashboard() {
   const live = phase !== 'offline' && phase !== 'boot'
   const feed = useSystem(live)
   const place = useMemo(localPlace, [])
+  const operator = Boolean(feed.stats?.pc)
 
   return (
     <div className="dash">
@@ -715,8 +973,8 @@ export function Dashboard() {
       <div className={`dash-col dash-left${chrome.systems ? '' : ' dash-col-solo'}`}>
         {chrome.systems && (
           <>
-            <Overview place={place} />
-            <QuickAccess />
+            <Overview place={place} stats={feed.stats} />
+            <QuickAccess operator={operator} />
           </>
         )}
         {chrome.transcript && <VoicePanel hints={chrome.suggestions} />}
@@ -731,7 +989,7 @@ export function Dashboard() {
       )}
 
       <Centre />
-      <BottomBar online={feed.online} />
+      <BottomBar online={feed.online} operator={operator} />
     </div>
   )
 }

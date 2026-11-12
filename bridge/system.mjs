@@ -308,6 +308,8 @@ export async function systemSnapshot() {
       disk: round1(diskPct),
       net: sampleNet(),
       procs: sampleProcs(),
+      /** Seconds since the machine started. */
+      uptime: Math.round(os.uptime()),
     }
   } catch {
     return { ok: true, cpu: null, mem: null, disk: null, net: null, procs: [] }

@@ -1,3 +1,5 @@
+import { VOICE_STYLE } from '../config'
+
 /**
  * Filler speech.
  *
@@ -52,7 +54,13 @@ const ATTENTION = [
  * Avoids repeating the same phrase twice running, which is what makes canned
  * lines sound canned. Keeps one slot of history per pool.
  */
-function makePicker(pool: string[]) {
+function makePicker(lines: string[]) {
+  // The warm voice does not call anyone "sir". Dropping the vocative from the
+  // stock lines keeps one set of phrases rather than two that drift apart.
+  const pool =
+    VOICE_STYLE === 'warm'
+      ? lines.map((l) => l.replace(/,? sir(?=[.?!]|$)/i, '').replace(/^As you wish\./, 'Of course.'))
+      : lines
   let last = -1
   return () => {
     if (pool.length < 2) return pool[0] ?? ''

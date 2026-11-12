@@ -137,6 +137,24 @@ export const env = {
 }
 
 /**
+ * Which voice the browser's own speech engine should reach for.
+ *
+ *   'butler' — the stock character: a British male, low and level.
+ *   'warm'   — a female voice, a touch brighter and unhurried. On Edge this
+ *              finds the neural "Online (Natural)" voices (Aria, Jenny, Sonia),
+ *              which are far better than anything installed with Windows; on
+ *              Chrome it falls back to Google's female voice or Microsoft Zira.
+ *
+ * Pair it with JARVIS_PERSONA=warm on the bridge so what is said matches how.
+ */
+export const VOICE_STYLE: 'butler' | 'warm' = choice(
+  'VITE_JARVIS_VOICE',
+  import.meta.env.VITE_JARVIS_VOICE,
+  ['butler', 'warm'] as const,
+  'butler',
+)
+
+/**
  * What the dashboard calls you, and the labels around its frame.
  *
  * All optional and all cosmetic — set them in .env.local. With no name set the
