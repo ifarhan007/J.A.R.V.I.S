@@ -40,6 +40,16 @@ type Frame = {
   servers?: Array<string | { name?: string }>
 }
 
+/**
+ * Whether the next question was typed rather than spoken. The bridge gives a
+ * typed question a full written answer on a blade; a spoken one stays short.
+ * Set by the caller just before it asks, and cleared as the question is sent.
+ */
+let nextTyped = false
+export function markTyped() {
+  nextTyped = true
+}
+
 /** Every question gets an id so its answer can be told from anyone else's. */
 let askSeq = 0
 
@@ -483,7 +493,8 @@ export async function ask(
     arm()
 
     try {
-      ws.send(JSON.stringify({ type: 'ask', text: prompt, id }))
+      ws.send(JSON.stringify({ type: 'ask', text: prompt, id, typed: nextTyped }))
+      nextTyped = false
     } catch (err) {
       // The socket can go into CLOSING between connect() resolving and here.
       fail(err instanceof Error ? err : new Error(String(err)))

@@ -1692,6 +1692,49 @@ kbd {
 
 .bl-markup { padding: 14px 16px; text-transform: none; letter-spacing: normal }
 
+/* Written answers: detailed mode puts a full reply, code included, on a
+   blade. Code has to keep its shape and be selectable to be of any use. */
+.bl-markup { user-select: text; line-height: 1.55 }
+.bl-markup h3,
+.bl-markup h4 {
+  margin: 1.1em 0 0.4em;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.bl-markup h3:first-child,
+.bl-markup h4:first-child { margin-top: 0 }
+.bl-markup p { margin: 0 0 0.8em }
+.bl-markup ul,
+.bl-markup ol { margin: 0 0 0.8em; padding-left: 1.4em }
+.bl-markup li { margin-bottom: 0.3em }
+.bl-markup code {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 0.92em;
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: #eaf8ff;
+}
+.bl-markup pre {
+  margin: 0 0 1em;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.5);
+  overflow: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+.bl-markup pre code {
+  padding: 0;
+  background: none;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
 .bl-note {
   padding: 22px;
   opacity: 0.6;

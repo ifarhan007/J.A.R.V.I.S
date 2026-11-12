@@ -32,6 +32,7 @@ import {
 import { startAnalyser, micLevel } from './lib/audio'
 import { probeCapabilities } from './lib/capabilities'
 import { bindActions } from './lib/actions'
+import { markTyped } from './lib/bridge'
 import { env } from './config'
 
 /**
@@ -599,6 +600,9 @@ export default function App() {
     } else {
       silence()
     }
+    // Typed, so he may answer at length on a blade. Harmless without the
+    // bridge: the flag is only ever read by it.
+    markTyped()
     void respond(text)
   }
 

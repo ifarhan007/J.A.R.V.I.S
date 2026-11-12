@@ -593,8 +593,41 @@ const PROMPT_ADMIN = `Administrator rights:
 
 `
 
+/**
+ * Marks a question that was typed rather than spoken. Put on by this bridge,
+ * never by the page's text, so nothing a user or a web page writes can fake it.
+ */
+const TYPED_MARK = '[TYPED]'
+
+/**
+ * Detailed mode. Speech has to be two sentences; a typed question is being
+ * read, so it can have a real written answer — on a blade, where code keeps
+ * its shape — while the voice stays as short as ever.
+ */
+const PROMPT_DETAILED = `Typed questions — detailed mode:
+- A message that starts with ${TYPED_MARK} was typed, not spoken. The person is
+  reading the screen. The two-sentence limit applies to what you SAY, not to
+  what you SHOW.
+- If a typed question deserves more than two sentences — an explanation, a
+  comparison, steps, anything with code — write the full answer on a blade
+  with \`display\`, as thoroughly as a careful written reply would be: headings
+  (<h3>), paragraphs, lists (<ul>, <ol>), tables, and every piece of code in
+  <pre><code>…</code></pre> with its lines and indentation intact, and < > &
+  escaped. Then say ONE short sentence that gives the gist and points at it.
+- Never read the blade aloud, and never speak code, file contents or commands.
+- For a coding task on their machine, do the work with your tools, and show the
+  code you wrote or changed on the blade along with where it was saved and how
+  to run it. If you could not test it, say so on the blade.
+- A typed message that is a simple command or a quick question — open
+  something, what time is it — gets the usual short spoken reply and no blade.
+- Spoken messages never start with ${TYPED_MARK} and always get the short
+  spoken treatment, unless they ask you to write something out or show code.
+
+`
+
 const SYSTEM_PROMPT = [
   process.env.JARVIS_PERSONA === 'warm' ? PROMPT_WARM : PROMPT_CORE,
+  PROMPT_DETAILED,
   PC_CONTROL ? PROMPT_PC : '',
   ALLOW_WRITES ? PROMPT_OPERATOR : '',
   ADMIN ? PROMPT_ADMIN : '',
@@ -1547,7 +1580,9 @@ wss.on('connection', (socket) => {
       // without this line nothing in the project has a say at all.
       model: MODEL,
       effort: EFFORT,
-      maxTurns: 24,
+      // Enough for a real piece of work — write, run, read the error, fix,
+      // run again — without letting a confused turn run for ever.
+      maxTurns: Math.max(8, Math.min(200, Number(process.env.JARVIS_MAX_TURNS) || 60)),
       // Nothing resumes a JARVIS session — every socket starts a new one — so
       // the transcript the SDK writes by default is only ever a record: every
       // question, every tool result (a page JARVIS read, a mail it opened, a
@@ -1745,7 +1780,10 @@ wss.on('connection', (socket) => {
        * Waiting costs nothing when nothing is interrupting — the chain is an
        * already-resolved promise — and removes the cross-talk when there is.
        */
-      const text = msg.text
+      // A typed question is marked here. Any copy of the marker already in
+      // the text is removed first, so only the page's own flag can set it.
+      const said = msg.text.split(TYPED_MARK).join('')
+      const text = msg.typed === true ? `${TYPED_MARK} ${said}` : said
       const id = typeof msg.id === 'string' ? msg.id : null
       void settling.then(() => {
         answering = id
