@@ -25,3 +25,7 @@ dist-ssr
 
 # Copied out of node_modules by scripts/start.mjs — 34MB of build output.
 public/mediapipe/
+
+# Phone app: build output, the built APK, and the signing key (*.local)
+android/build/
+JARVIS.apk

@@ -97,10 +97,17 @@ type IconName =
   | 'bolt'
   | 'core'
   | 'clock'
+  | 'phone'
 
 export function Icon({ name }: { name: IconName }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" aria-hidden="true">
+      {name === 'phone' && (
+        <>
+          <rect x="6.5" y="2.6" width="11" height="18.8" rx="2" />
+          <path d="M10.5 18.2h3" />
+        </>
+      )}
       {name === 'cpu' && (
         <>
           <rect x="6" y="6" width="12" height="12" rx="1.4" />
@@ -1109,6 +1116,18 @@ function BottomBar({ online, operator }: { online: boolean; operator: boolean })
 
       <div className="db-tag">
         {operator && <PowerCluster />}
+        <button
+          type="button"
+          className="db-pbtn"
+          title="Phone link — pair your phone"
+          aria-label="Phone link"
+          onClick={(e) => {
+            e.currentTarget.blur()
+            useStore.getState().setPhoneOpen(true)
+          }}
+        >
+          <Icon name="phone" />
+        </button>
         <FullscreenButton />
         <span className="db-conn" data-on={online ? '1' : '0'}>
           {linkText}

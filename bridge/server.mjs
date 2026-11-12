@@ -23,6 +23,15 @@ import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { systemSnapshot } from './system.mjs'
 import { ADMIN, PC_CONTROL, appIcon, appMenu, pcAction, pcServer } from './pc.mjs'
+import {
+  REMOTE,
+  ensureServe,
+  listDevices,
+  mintPairCode,
+  remoteAddress,
+  revokeDevice,
+  startRemote,
+} from './remote.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -922,6 +931,36 @@ const handleRequest = async (req, res) => {
     return res.end(JSON.stringify(result))
   }
 
+  if (req.method === 'POST' && (req.url === '/remote/pair' || req.url === '/remote/revoke' || req.url === '/remote/status')) {
+    // Pairing a phone is done from this PC's own screen and nowhere else, so
+    // like /pc these must prove they came from our page.
+    if (!origin) {
+      res.writeHead(403, cors)
+      return res.end('forbidden')
+    }
+    let body = ''
+    for await (const chunk of req) {
+      body += chunk
+      if (body.length > 1024) break
+    }
+    let ask = {}
+    try {
+      ask = JSON.parse(body || '{}')
+    } catch {
+      /* treated as empty */
+    }
+    if (REMOTE && req.url === '/remote/revoke') await revokeDevice(String(ask.id ?? ''))
+    if (REMOTE) await ensureServe()
+    const payload = {
+      enabled: REMOTE,
+      ...(REMOTE ? await remoteAddress() : { installed: false, online: false, addresses: [] }),
+      devices: REMOTE ? await listDevices() : [],
+      ...(REMOTE && req.url === '/remote/pair' ? mintPairCode() : {}),
+    }
+    res.writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' })
+    return res.end(JSON.stringify(payload))
+  }
+
   if (req.method === 'GET' && req.url === '/apps') {
     // The app menu: every installed application by name. Names only — what
     // each one launches stays on this side, and opening one goes through /pc.
@@ -953,7 +992,7 @@ const handleRequest = async (req, res) => {
       'content-type': 'application/json',
       'cache-control': 'no-store',
     })
-    return res.end(JSON.stringify({ ...snapshot, pc: PC_CONTROL, admin: ADMIN }))
+    return res.end(JSON.stringify({ ...snapshot, pc: PC_CONTROL, admin: ADMIN, remote: REMOTE }))
   }
 
   // Serve local image files to the page. Screenshots and generated art land on
@@ -1305,6 +1344,8 @@ console.log(
 // Read the list of installed applications now, so the app menu and the first
 // "open …" of the day do not have to wait for it.
 if (PC_CONTROL) void appMenu().catch(() => {})
+// The phone gateway, on its own port. Off unless JARVIS_REMOTE=1.
+if (REMOTE) startRemote({ bridgePort: PORT })
 console.log(
   `[jarvis] MCP servers from config: ${Object.keys(MCP_SERVERS).join(', ') || 'none'}` +
     (ACCOUNT_CONNECTORS ? ' · account connectors ON' : ' · account connectors off'),

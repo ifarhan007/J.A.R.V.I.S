@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store'
-import { appIconUrl, installedApps, pc, type InstalledApp } from '../lib/pc'
+import { appIconUrl, installedApps, pc, phoneLink, type InstalledApp, type PhoneLink } from '../lib/pc'
 import { settle } from '../lib/approval'
 import './overlays.css'
 
@@ -238,12 +238,114 @@ function ApprovalBox({ reason, command }: { reason: string; command: string }) {
   )
 }
 
+/* -------------------------------------------------------------- phone link */
+
+/**
+ * Pairing a phone. Everything the phone app asks for is on this one screen:
+ * the address to type in, and a code that proves the person holding the phone
+ * is also the person looking at this PC. The code is made here, shown only
+ * here, works once and expires in ten minutes.
+ */
+function PhoneBox() {
+  const close = () => useStore.getState().setPhoneOpen(false)
+  const [link, setLink] = useState<PhoneLink | null | undefined>(undefined)
+
+  const refresh = (action: 'status' | 'pair' | 'revoke', id?: string) => {
+    void phoneLink(action, id).then(setLink)
+  }
+  useEffect(() => refresh('pair'), [])
+
+  let body
+  if (link === undefined) {
+    body = <p className="ph-note">Checking the phone link…</p>
+  } else if (!link || !link.enabled) {
+    body = <p className="ph-note">The phone link is switched off. Add JARVIS_REMOTE=1 to .env.local and restart.</p>
+  } else if (!link.installed) {
+    body = <p className="ph-note">Tailscale is not installed on this PC, so a phone has no way in.</p>
+  } else if (!link.online) {
+    body = (
+      <p className="ph-note">
+        Tailscale is installed but not signed in. Open Tailscale from the Start menu, sign in, then press Refresh.
+      </p>
+    )
+  } else {
+    body = (
+      <>
+        <ol className="ph-steps">
+          <li>On the phone, install Tailscale and sign in with the same account as this PC.</li>
+          <li>Open the J.A.R.V.I.S. app and enter this address:</li>
+        </ol>
+        <div className="ph-big">{link.addresses[0] ?? '—'}</div>
+        {link.addresses[1] && <div className="ph-alt">or {link.addresses.slice(1).join(' · ')}</div>}
+        <ol className="ph-steps" start={3}>
+          <li>Then enter this code. It works once and expires in ten minutes.</li>
+        </ol>
+        <div className="ph-big ph-code">{link.code ? `${link.code.slice(0, 4)} ${link.code.slice(4)}` : '—'}</div>
+      </>
+    )
+  }
+
+  return (
+    <div
+      className="ov-veil"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Escape') close()
+      }}
+    >
+      <section className="am ph" role="dialog" aria-modal="true" aria-label="Phone link">
+        <header className="am-head">
+          <span className="am-bar" />
+          <h2>Phone link</h2>
+          <button type="button" className="am-close ph-x" onClick={close} aria-label="Close" title="Close (Esc)" autoFocus>
+            ×
+          </button>
+        </header>
+        <div className="ph-body">
+          {body}
+          {link?.enabled && (
+            <>
+              <h3 className="ph-h">Paired devices</h3>
+              {link.devices.length === 0 ? (
+                <p className="ph-note">None yet.</p>
+              ) : (
+                <ul className="ph-devices">
+                  {link.devices.map((d) => (
+                    <li key={d.id}>
+                      <span>{d.name}</span>
+                      <span className="ph-seen">last used {new Date(d.seen).toLocaleDateString()}</span>
+                      <button type="button" className="ap-btn" onClick={() => refresh('revoke', d.id)}>
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
+        <footer className="am-foot">
+          <span>Only paired phones on your private network can connect</span>
+          <button type="button" className="ph-refresh" onClick={() => refresh('pair')}>
+            Refresh · new code
+          </button>
+        </footer>
+      </section>
+    </div>
+  )
+}
+
 export function Overlays() {
+  const phoneOpen = useStore((s) => s.phoneOpen)
   const appsOpen = useStore((s) => s.appsOpen)
   const approval = useStore((s) => s.approval)
   return (
     <>
       {appsOpen && <AppMenu />}
+      {phoneOpen && <PhoneBox />}
       {/* Keyed by request, so a second request never inherits the first one's
           countdown or focus. */}
       {approval && <ApprovalBox key={approval.id} reason={approval.reason} command={approval.command} />}

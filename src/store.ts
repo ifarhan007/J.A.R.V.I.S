@@ -232,6 +232,8 @@ type State = {
   approval: { id: string; reason: string; command: string } | null
   /** Whether the menu of installed applications is open. */
   appsOpen: boolean
+  /** Whether the "pair a phone" screen is open. */
+  phoneOpen: boolean
   /** Transient status line during boot, e.g. the voice model download. */
   bootNote: string
   /** Cards currently on the display, newest last. */
@@ -250,6 +252,7 @@ type State = {
   setLooking: (why: string | null) => void
   setApproval: (a: State['approval']) => void
   setAppsOpen: (open: boolean) => void
+  setPhoneOpen: (open: boolean) => void
   setBootNote: (n: string) => void
   pushPanel: (p: Panel) => void
   clearPanels: () => void
@@ -289,6 +292,7 @@ export const useStore = create<State>((set) => ({
   looking: null,
   approval: null,
   appsOpen: false,
+  phoneOpen: false,
   panels: [],
   blades: [],
   focusedBlade: null,
@@ -301,6 +305,7 @@ export const useStore = create<State>((set) => ({
   setLooking: (looking) => set({ looking }),
   setApproval: (approval) => set({ approval }),
   setAppsOpen: (appsOpen) => set({ appsOpen }),
+  setPhoneOpen: (phoneOpen) => set({ phoneOpen }),
   setBootNote: (bootNote) => set({ bootNote }),
   // Three is as many as fits around the reactor without crowding it. Sticky
   // panels are exempt from the cull — the tool description promises they stay

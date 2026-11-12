@@ -27,7 +27,36 @@ export async function installedApps(): Promise<InstalledApp[]> {
   }
 }
 
-export const appIconUrl = (id: string) => `${BRIDGE_HTTP_URL}/appicon?id=${id}`
+export type PhoneLink = {
+  enabled: boolean
+  /** Whether Tailscale is installed, and signed in and connected. */
+  installed: boolean
+  online: boolean
+  /** What to type into the phone app: this PC's private-network addresses. */
+  addresses: string[]
+  devices: { id: string; name: string; paired: number; seen: number }[]
+  /** Present only after asking for a new pairing code. */
+  code?: string
+  expires?: number
+}
+
+/** The phone link: `pair` mints a new code, `revoke` removes a device. */
+export async function phoneLink(action: 'status' | 'pair' | 'revoke', id?: string): Promise<PhoneLink | null> {
+  if (BACKEND !== 'bridge') return null
+  try {
+    const res = await fetch(`${BRIDGE_HTTP_URL}/remote/${action}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id }),
+      signal: AbortSignal.timeout(25000),
+    })
+    return (await res.json()) as PhoneLink
+  } catch {
+    return null
+  }
+}
+
+export const appIconUrl =(id: string) => `${BRIDGE_HTTP_URL}/appicon?id=${id}`
 
 export async function pc(kind: PcKind, value: string, extra?: number | string): Promise<PcResult> {
   if (BACKEND !== 'bridge') {

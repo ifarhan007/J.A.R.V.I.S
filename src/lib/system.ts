@@ -27,6 +27,8 @@ export type SystemStats = {
   memFree?: number
   /** Whether administrator commands may be requested (JARVIS_ADMIN=1). */
   admin?: boolean
+  /** Whether the phone gateway is running (JARVIS_REMOTE=1). */
+  remote?: boolean
   /** Whether the bridge will act on the machine (JARVIS_PC_CONTROL=1). */
   pc?: boolean
 }

@@ -344,6 +344,88 @@
   overflow: hidden;
 }
 
+/* -------------------------------------------------------------- phone link */
+
+.ph {
+  width: min(92vw, 44em);
+  height: auto;
+  max-height: 88vh;
+}
+.ph-x { margin-left: auto }
+.ph-body {
+  padding: 1.4em 2.2em 1.2em;
+  overflow: hidden auto;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  color: #dff3ff;
+}
+.ph-steps {
+  margin: 0 0 0.6em;
+  padding-left: 1.4em;
+  font-size: 1.05em;
+  line-height: 1.6;
+}
+.ph-big {
+  margin: 0.2em 0 0.9em;
+  padding: 0.5em 0.8em;
+  border: 1px solid var(--dash-line);
+  border-radius: 0.4em;
+  background: rgba(0, 0, 0, 0.45);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 1.7em;
+  text-align: center;
+  color: #fff;
+  user-select: text;
+  text-shadow: 0 0 14px var(--dash-glow);
+}
+.ph-code { letter-spacing: 0.22em; font-size: 2.3em }
+.ph-alt {
+  margin: -0.5em 0 0.9em;
+  text-align: center;
+  font-size: 0.9em;
+  color: var(--dash-hi);
+  opacity: 0.8;
+  user-select: text;
+}
+.ph-note {
+  margin: 0.6em 0;
+  font-size: 1.02em;
+  line-height: 1.55;
+  color: var(--dash-hi);
+}
+.ph-h {
+  margin: 1.2em 0 0.5em;
+  font-size: 0.8em;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--dash);
+}
+.ph-devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5em;
+}
+.ph-devices li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 1em;
+}
+.ph-seen { font-size: 0.85em; opacity: 0.6 }
+.ph-devices .ap-btn { min-width: 0; height: 2.1em; font-size: 0.8em }
+.ph-refresh {
+  border: 0;
+  background: none;
+  color: var(--dash);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.ph-refresh:hover { color: #fff }
+
 /* ---------------------------------------------------------------- approval */
 
 /* Amber, not blue: this is the one box on the page that is a question about
