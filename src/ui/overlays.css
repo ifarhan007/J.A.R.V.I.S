@@ -239,6 +239,9 @@
   background: linear-gradient(180deg, rgba(3, 16, 31, 0.98) 70%, transparent);
 }
 .am-group h3 span {
+  padding: 0 0.55em;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   min-width: 1.9em;
   height: 1.9em;
   display: grid;

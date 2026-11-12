@@ -15,6 +15,9 @@ import './overlays.css'
 
 /* ---------------------------------------------------------------- app menu */
 
+/** The one group that is not a letter: games, gathered at the top. */
+const GAMES = 'Games'
+
 const letterOf = (name: string) => {
   const c = name.trim().charAt(0).toUpperCase()
   return c >= 'A' && c <= 'Z' ? c : '#'
@@ -66,10 +69,12 @@ function AppMenu() {
   const groups = useMemo(() => {
     const by = new Map<string, InstalledApp[]>()
     for (const a of shown) {
-      const k = letterOf(a.name)
+      const k = a.game ? GAMES : letterOf(a.name)
       by.set(k, [...(by.get(k) ?? []), a])
     }
-    return [...by.entries()].sort(([a], [b]) => (a === '#' ? 1 : b === '#' ? -1 : a.localeCompare(b)))
+    // Games first, then the alphabet, then whatever starts with a digit.
+    const rank = (k: string) => (k === GAMES ? 0 : k === '#' ? 2 : 1)
+    return [...by.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
   }, [shown])
 
   const open = (name: string) => {
@@ -135,10 +140,13 @@ function AppMenu() {
                   onClick={() =>
                     body.current
                       ?.querySelector(`[data-letter="${letter}"]`)
-                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                      // A jump, not a glide: the glide silently does nothing
+                      // on some machines, and a rail that does nothing when
+                      // pressed is worse than one that moves abruptly.
+                      ?.scrollIntoView({ block: 'start' })
                   }
                 >
-                  {letter}
+                  {letter === GAMES ? '★' : letter}
                 </button>
               ))}
             </nav>

@@ -77,7 +77,28 @@ function launch(file, args = []) {
   return new Promise((resolve) => {
     try {
       const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: false })
-      child.once('error', () => resolve(false))
+      child.once('error', (err) => {
+        // Task Manager, Registry Editor and their kind are marked "run with
+        // the highest rights available", and Windows refuses to start those
+        // directly from an ordinary program. Started the way the Start menu
+        // starts them — through the shell — they open normally. Only tried
+        // for a program that exists; a missing one must fail quietly, not
+        // put up Windows' own "cannot find" box.
+        if (WIN && err?.code === 'EACCES' && args.length === 0 && /^[\w.-]+\.exe$/i.test(file)) {
+          const viaShell = spawn('cmd.exe', ['/c', 'start', '', file], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+          })
+          viaShell.once('error', () => resolve(false))
+          viaShell.once('spawn', () => {
+            viaShell.unref()
+            resolve(true)
+          })
+          return
+        }
+        resolve(false)
+      })
       child.once('spawn', () => {
         child.unref()
         resolve(true)
@@ -145,10 +166,138 @@ async function walk(dir, depth, out) {
     const full = join(dir, e.name)
     if (e.isDirectory()) {
       if (depth > 0) await walk(full, depth - 1, out)
-    } else if (/\.lnk$/i.test(e.name) && !/uninstall|readme|help|documentation|website/i.test(e.name)) {
+    } else if (/\.lnk$/i.test(e.name) && !NOT_AN_APP.test(e.name)) {
       out.push({ name: e.name.replace(/\.lnk$/i, ''), path: full })
     }
   }
+}
+
+/** Shortcuts installers leave beside the program: manuals, links, removers. */
+const NOT_AN_APP =
+  /uninstall|readme|\bhelp\b|documentation|website|manual|\bfaqs?\b|release notes|what is new|^visit |support center|check for updates|^about /i
+
+/* ------------------------------------------------- games and the desktop */
+
+/**
+ * A lot of what is installed never reaches the Start menu. Games above all:
+ * a launcher puts its game on the desktop, or only in its own library. So the
+ * list also takes in the desktop's shortcuts and what Steam and Epic say they
+ * have installed. Each of these opens exactly as a double-click would.
+ */
+
+/** Launcher link schemes. A desktop ".url" is only an app if it is one of these. */
+const GAME_SCHEME = /^(steam|com\.epicgames\.launcher|uplay|origin2?|battlenet|goggalaxy|riotclient):/i
+/** Where games get installed, as seen inside a shortcut's target path. */
+const GAME_PATH = /\\(games|steamapps|gog games|riot games)\\/i
+
+async function desktopShortcuts() {
+  const roots = [
+    join(homedir(), 'Desktop'),
+    join(process.env.PUBLIC ?? 'C:\\Users\\Public', 'Desktop'),
+    ...(process.env.OneDrive ? [join(process.env.OneDrive, 'Desktop')] : []),
+  ]
+  const out = []
+  for (const root of roots) {
+    let entries
+    try {
+      entries = await readdir(root, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      if (!e.isFile() || NOT_AN_APP.test(e.name)) continue
+      const full = join(root, e.name)
+      try {
+        if (/\.url$/i.test(e.name)) {
+          // A web link is not a program; a launcher link is a game.
+          const url = /^URL=(.+)$/m.exec(await readFile(full, 'utf8'))?.[1]?.trim() ?? ''
+          if (GAME_SCHEME.test(url)) out.push({ name: e.name.replace(/\.url$/i, ''), path: full, game: true })
+        } else if (/\.lnk$/i.test(e.name)) {
+          // The target path sits in the shortcut as plain text, in one of two
+          // encodings. Looking for a games folder in it is enough to tell.
+          const raw = await readFile(full)
+          const game = GAME_PATH.test(raw.toString('latin1')) || GAME_PATH.test(raw.toString('utf16le'))
+          out.push({ name: e.name.replace(/\.lnk$/i, ''), path: full, game })
+        }
+      } catch {
+        /* unreadable shortcut: leave it out */
+      }
+    }
+  }
+  return out
+}
+
+function regValue(key, name) {
+  return new Promise((resolve) => {
+    execFile('reg.exe', ['query', key, '/v', name], { timeout: 5000, windowsHide: true }, (err, stdout) => {
+      const m = err ? null : new RegExp(`${name}\\s+REG_\\w+\\s+(.+)`).exec(String(stdout))
+      resolve(m ? m[1].trim() : '')
+    })
+  })
+}
+
+/** Tools Steam installs alongside games, which nobody wants in a menu. */
+const STEAM_NOISE = /redistributable|steamworks|proton|steam linux runtime|dedicated server/i
+
+async function steamGames() {
+  const home = (await regValue('HKCU\\Software\\Valve\\Steam', 'SteamPath')).replace(/\//g, '\\')
+  if (!home) return []
+  const libraries = new Set([home])
+  try {
+    const vdf = await readFile(join(home, 'steamapps', 'libraryfolders.vdf'), 'utf8')
+    for (const m of vdf.matchAll(/"path"\s+"([^"]+)"/g)) libraries.add(m[1].replace(/\\\\/g, '\\'))
+  } catch {
+    /* one library, the default */
+  }
+  const out = []
+  for (const lib of libraries) {
+    let files
+    try {
+      files = await readdir(join(lib, 'steamapps'))
+    } catch {
+      continue
+    }
+    for (const f of files) {
+      if (!/^appmanifest_\d+\.acf$/i.test(f)) continue
+      try {
+        const text = await readFile(join(lib, 'steamapps', f), 'utf8')
+        const id = /"appid"\s+"(\d+)"/.exec(text)?.[1]
+        const name = /"name"\s+"([^"]+)"/.exec(text)?.[1]
+        if (id && name && !STEAM_NOISE.test(name)) out.push({ name, path: `steam://rungameid/${id}`, game: true })
+      } catch {
+        /* a manifest mid-update */
+      }
+    }
+  }
+  return out
+}
+
+async function epicGames() {
+  const dir = join(process.env.ProgramData ?? 'C:\\ProgramData', 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests')
+  let files
+  try {
+    files = await readdir(dir)
+  } catch {
+    return []
+  }
+  const out = []
+  const safe = (s) => /^[\w.-]+$/.test(String(s ?? ''))
+  for (const f of files) {
+    if (!/\.item$/i.test(f)) continue
+    try {
+      const m = JSON.parse(await readFile(join(dir, f), 'utf8'))
+      if (!m.DisplayName || m.bIsIncompleteInstall) continue
+      if (!safe(m.CatalogNamespace) || !safe(m.CatalogItemId) || !safe(m.AppName)) continue
+      out.push({
+        name: String(m.DisplayName),
+        path: `com.epicgames.launcher://apps/${m.CatalogNamespace}%3A${m.CatalogItemId}%3A${m.AppName}?action=launch&silent=true`,
+        game: true,
+      })
+    } catch {
+      /* not a manifest we can read */
+    }
+  }
+  return out
 }
 
 /** Every program shortcut in the Start menu — i.e. what is actually installed. */
@@ -181,9 +330,26 @@ async function scanStartMenu() {
   // has no .lnk at all. Windows' own list of what the Start menu shows covers
   // both kinds, and each entry opens through the Apps folder by its id.
   const known = new Set(list.map((s) => squash(s.name)))
-  for (const app of await startApps()) {
-    if (!known.has(squash(app.name))) list.push(app)
+  const add = (app) => {
+    const key = squash(app.name)
+    if (!key) return
+    if (!known.has(key)) {
+      known.add(key)
+      list.push(app)
+    } else if (app.game) {
+      // Already listed from the Start menu; it is still a game.
+      const twin = list.find((s) => squash(s.name) === key)
+      if (twin) twin.game = true
+    }
   }
+  for (const app of await startApps()) add(app)
+  // And what the Start menu never hears about.
+  const extra = await Promise.all([
+    desktopShortcuts().catch(() => []),
+    steamGames().catch(() => []),
+    epicGames().catch(() => []),
+  ])
+  for (const app of extra.flat()) add(app)
   shortcuts = { at: Date.now(), list }
   return list
 }
@@ -201,7 +367,7 @@ function startApps() {
           const parsed = JSON.parse(String(stdout) || '[]')
           resolve(
             (Array.isArray(parsed) ? parsed : [parsed])
-              .filter((a) => a?.Name && a?.AppID && !/uninstall|readme|documentation/i.test(a.Name))
+              .filter((a) => a?.Name && a?.AppID && !NOT_AN_APP.test(a.Name))
               .map((a) => ({ name: String(a.Name), path: `shell:AppsFolder\\${a.AppID}` })),
           )
         } catch {
@@ -284,10 +450,16 @@ foreach ($i in $items) {
   $out = Join-Path ${psQuote(ICON_DIR)} ($i.id + '.png')
   if (Test-Path -LiteralPath $out) { continue }
   try {
-    $link = $shell.CreateShortcut($i.path)
-    $src = $link.TargetPath
-    $loc = [Environment]::ExpandEnvironmentVariables(($link.IconLocation -split ',')[0])
-    if ($loc -and (Test-Path -LiteralPath $loc)) { $src = $loc }
+    $src = ''
+    if ($i.path -like '*.url') {
+      $m = Select-String -LiteralPath $i.path -Pattern '^IconFile=(.+)$' | Select-Object -First 1
+      if ($m) { $src = $m.Matches[0].Groups[1].Value.Trim() }
+    } else {
+      $link = $shell.CreateShortcut($i.path)
+      $src = $link.TargetPath
+      $loc = [Environment]::ExpandEnvironmentVariables(($link.IconLocation -split ',')[0])
+      if ($loc -and (Test-Path -LiteralPath $loc)) { $src = $loc }
+    }
     if (-not $src -or -not (Test-Path -LiteralPath $src)) { $src = $i.path }
     $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($src)
     $bmp = $icon.ToBitmap()
@@ -326,10 +498,10 @@ export async function appMenu() {
     const key = squash(s.name)
     if (!key || seen.has(key)) continue
     seen.add(key)
-    const shortcut = /\.lnk$/i.test(s.path)
+    const shortcut = /\.(lnk|url)$/i.test(s.path)
     const id = shortcut ? iconId(s.path) : null
     if (id && !have.has(id)) missing.push({ id, path: s.path })
-    apps.push({ name: s.name, icon: id && have.has(id) ? id : null })
+    apps.push({ name: s.name, icon: id && have.has(id) ? id : null, game: Boolean(s.game) })
   }
   // In the background: the menu opens now with what is ready, and has the
   // rest the next time it is opened.

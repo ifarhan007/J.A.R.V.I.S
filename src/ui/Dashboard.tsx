@@ -1135,6 +1135,20 @@ export function Dashboard() {
   const place = useMemo(localPlace, [])
   const operator = Boolean(feed.stats?.pc)
 
+  useEffect(() => {
+    // Opened by the launcher (it adds ?shell=1), the page takes the whole
+    // screen on the first click — the one that powers him up. It has to be
+    // the page that does this, not a flag on the browser: full screen the
+    // browser was started in is invisible to the page, and the full-screen
+    // button could then neither see it nor leave it.
+    if (!new URLSearchParams(window.location.search).has('shell')) return
+    const go = () => {
+      if (!document.fullscreenElement) void document.documentElement.requestFullscreen().catch(() => {})
+    }
+    window.addEventListener('pointerdown', go, { once: true })
+    return () => window.removeEventListener('pointerdown', go)
+  }, [])
+
   return (
     <div className="dash">
       <TopBar brand={chrome.brand} />

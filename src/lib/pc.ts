@@ -13,7 +13,7 @@ export type PcKind = 'app' | 'folder' | 'website' | 'settings' | 'volume' | 'pow
 
 export type PcResult = { ok: boolean; message: string }
 
-export type InstalledApp = { name: string; icon: string | null }
+export type InstalledApp = { name: string; icon: string | null; game?: boolean }
 
 /** Every installed application, for the app menu. Empty if it cannot be read. */
 export async function installedApps(): Promise<InstalledApp[]> {
