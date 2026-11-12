@@ -220,13 +220,19 @@ function score(v: SpeechSynthesisVoice): number {
   // The macOS British male, and the closest thing to the character available
   // without leaving the machine.
   if (n.startsWith('daniel')) s += 100
+  // Windows and Edge. Ryan and Thomas are Edge's neural British men, and the
+  // nearest thing on a PC to the character: measured, clear, unhurried.
+  // George is the older voice built into Windows — British and male, but flat.
+  else if (/\bryan\b/.test(n) && /en[-_]gb/i.test(v.lang)) s += 100
+  else if (/\b(thomas|oliver|ethan|alfie|elliot|noah)\b/.test(n) && /en[-_]gb/i.test(v.lang)) s += 90
   else if (n.includes('google uk english male')) s += 85
   else if (/\b(oliver|arthur|jamie|malcolm)\b/.test(n)) s += 80
+  else if (/\bgeorge\b/.test(n) && /en[-_]gb/i.test(v.lang)) s += 55
   // Newer macOS en-GB male voices — casual, but serviceable.
   else if (/\b(reed|rocko|eddy)\b/.test(n)) s += 40
 
   // Higher-quality variants of whatever matched above.
-  if (n.includes('premium')) s += 30
+  if (n.includes('premium') || n.includes('natural')) s += 30
   else if (n.includes('enhanced')) s += 20
 
   if (/en[-_]gb/i.test(v.lang)) s += 25
@@ -237,7 +243,7 @@ function score(v: SpeechSynthesisVoice): number {
     s -= 200
   }
   // Female-presenting names across the English sets.
-  if (/\b(flo|sandy|shelley|kate|serena|fiona|moira|karen|tessa|samantha|zoe|allison|ava|susan)\b/.test(n)) {
+  if (/\b(flo|sandy|shelley|kate|serena|fiona|moira|karen|tessa|samantha|zoe|allison|ava|susan|hazel|sonia|libby|maisie|mia|abbi|bella|hollie|olivia|aria|jenny|zira)\b/.test(n)) {
     s -= 60
   }
 

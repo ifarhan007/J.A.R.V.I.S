@@ -228,6 +228,10 @@ type State = {
   /** Set while JARVIS is taking a look, to whatever he said he was looking for.
    *  null when he is not. The camera light is on either way — this says why. */
   looking: string | null
+  /** An administrator command waiting for the owner's yes or no, or null. */
+  approval: { id: string; reason: string; command: string } | null
+  /** Whether the menu of installed applications is open. */
+  appsOpen: boolean
   /** Transient status line during boot, e.g. the voice model download. */
   bootNote: string
   /** Cards currently on the display, newest last. */
@@ -244,6 +248,8 @@ type State = {
   setVoice: (v: string) => void
   setGestures: (on: boolean) => void
   setLooking: (why: string | null) => void
+  setApproval: (a: State['approval']) => void
+  setAppsOpen: (open: boolean) => void
   setBootNote: (n: string) => void
   pushPanel: (p: Panel) => void
   clearPanels: () => void
@@ -281,6 +287,8 @@ export const useStore = create<State>((set) => ({
   voice: '',
   gestures: false,
   looking: null,
+  approval: null,
+  appsOpen: false,
   panels: [],
   blades: [],
   focusedBlade: null,
@@ -291,6 +299,8 @@ export const useStore = create<State>((set) => ({
   setVoice: (voice) => set({ voice }),
   setGestures: (gestures) => set({ gestures }),
   setLooking: (looking) => set({ looking }),
+  setApproval: (approval) => set({ approval }),
+  setAppsOpen: (appsOpen) => set({ appsOpen }),
   setBootNote: (bootNote) => set({ bootNote }),
   // Three is as many as fits around the reactor without crowding it. Sticky
   // panels are exempt from the cull — the tool description promises they stay

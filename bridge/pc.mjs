@@ -24,8 +24,9 @@
  */
 
 import { execFile, spawn } from 'node:child_process'
-import { readdir } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
@@ -33,6 +34,37 @@ import { z } from 'zod'
 const WIN = process.platform === 'win32'
 
 export const PC_CONTROL = process.env.JARVIS_PC_CONTROL === '1'
+
+/**
+ * Whether JARVIS may ask to run something as administrator (JARVIS_ADMIN=1).
+ * "Ask" is the word: every such command is shown on the dashboard for the
+ * owner to approve, and then Windows shows its own prompt on top. See
+ * runElevated.
+ */
+export const ADMIN = PC_CONTROL && process.env.JARVIS_ADMIN === '1'
+
+/**
+ * Run a PowerShell script we wrote ourselves and hand back its stdout.
+ *
+ * Passed as -EncodedCommand, so the text never goes through the command line's
+ * quoting rules — a script with quotes and here-strings arrives exactly as
+ * written. Nothing a caller supplies is ever placed in these scripts except
+ * numbers and paths that have been checked first.
+ */
+function powershell(script, timeout = 15000) {
+  return new Promise((resolve) => {
+    const encoded = Buffer.from(script, 'utf16le').toString('base64')
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      { timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout) => resolve({ ok: !err, code: err?.code ?? 0, out: String(stdout ?? '') }),
+    )
+  })
+}
+
+/** A path inside single quotes in PowerShell: the only escape is the quote. */
+const psQuote = (s) => `'${String(s).replace(/'/g, "''")}'`
 
 /** Seconds of warning before a shutdown or restart takes effect. */
 const POWER_DELAY = 30
@@ -122,6 +154,23 @@ async function walk(dir, depth, out) {
 /** Every program shortcut in the Start menu — i.e. what is actually installed. */
 async function startMenu() {
   if (Date.now() - shortcuts.at < 60_000) return shortcuts.list
+  // Asking Windows for the list takes seconds on a busy machine. Once there
+  // is a list, answer with it straight away and bring it up to date behind.
+  if (shortcuts.list.length) {
+    refreshing ??= scanStartMenu().finally(() => {
+      refreshing = null
+    })
+    return shortcuts.list
+  }
+  refreshing ??= scanStartMenu().finally(() => {
+    refreshing = null
+  })
+  return refreshing
+}
+
+let refreshing = null
+
+async function scanStartMenu() {
   const roots = [
     join(process.env.ProgramData ?? 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
     join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
@@ -202,6 +251,330 @@ export async function listApps() {
   if (!WIN) return []
   const names = new Set((await startMenu()).map((s) => s.name))
   return [...names].sort((a, b) => a.localeCompare(b))
+}
+
+/* ------------------------------------------------------------- the app menu */
+
+/** Where the menu's icons are kept between runs. Ours alone; safe to delete. */
+export const ICON_DIR = join(tmpdir(), 'jarvis-app-icons')
+const iconId = (path) => createHash('sha1').update(path.toLowerCase()).digest('hex')
+
+let iconsBusy = false
+
+/**
+ * Pull each program's own icon out of its shortcut, once, into ICON_DIR.
+ *
+ * Only for ordinary shortcuts. Store apps keep their artwork inside their
+ * package rather than in a file Windows will hand over this way, so they get
+ * a lettered tile in the menu instead of a wrong picture.
+ */
+async function harvestIcons(entries) {
+  if (iconsBusy || entries.length === 0) return
+  iconsBusy = true
+  const listFile = join(ICON_DIR, `todo-${randomBytes(6).toString('hex')}.json`)
+  try {
+    await mkdir(ICON_DIR, { recursive: true })
+    await writeFile(listFile, JSON.stringify(entries), 'utf8')
+    await powershell(
+      `
+Add-Type -AssemblyName System.Drawing
+$shell = New-Object -ComObject WScript.Shell
+$items = Get-Content -Raw -Encoding UTF8 -LiteralPath ${psQuote(listFile)} | ConvertFrom-Json
+foreach ($i in $items) {
+  $out = Join-Path ${psQuote(ICON_DIR)} ($i.id + '.png')
+  if (Test-Path -LiteralPath $out) { continue }
+  try {
+    $link = $shell.CreateShortcut($i.path)
+    $src = $link.TargetPath
+    $loc = [Environment]::ExpandEnvironmentVariables(($link.IconLocation -split ',')[0])
+    if ($loc -and (Test-Path -LiteralPath $loc)) { $src = $loc }
+    if (-not $src -or -not (Test-Path -LiteralPath $src)) { $src = $i.path }
+    $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($src)
+    $bmp = $icon.ToBitmap()
+    $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose(); $icon.Dispose()
+  } catch {}
+}
+`,
+      90000,
+    )
+  } catch {
+    /* no icons is a cosmetic loss, never a failure */
+  } finally {
+    await rm(listFile, { force: true }).catch(() => {})
+    iconsBusy = false
+  }
+}
+
+/**
+ * Everything the app menu shows: each installed application once, by name,
+ * with the id of its icon when one has been extracted.
+ */
+export async function appMenu() {
+  if (!WIN || !PC_CONTROL) return []
+  const list = await startMenu()
+  let have = new Set()
+  try {
+    have = new Set((await readdir(ICON_DIR)).map((f) => f.replace(/\.png$/i, '')))
+  } catch {
+    /* first run: the folder is not there yet */
+  }
+  const seen = new Set()
+  const apps = []
+  const missing = []
+  for (const s of list) {
+    const key = squash(s.name)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    const shortcut = /\.lnk$/i.test(s.path)
+    const id = shortcut ? iconId(s.path) : null
+    if (id && !have.has(id)) missing.push({ id, path: s.path })
+    apps.push({ name: s.name, icon: id && have.has(id) ? id : null })
+  }
+  // In the background: the menu opens now with what is ready, and has the
+  // rest the next time it is opened.
+  if (missing.length) void harvestIcons(missing)
+  return apps.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** The bytes of one harvested icon, or null. The id is a hash we issued. */
+export async function appIcon(id) {
+  if (!/^[a-f0-9]{40}$/.test(String(id ?? ''))) return null
+  try {
+    return await readFile(join(ICON_DIR, `${id}.png`))
+  } catch {
+    return null
+  }
+}
+
+/* ----------------------------------------------------------------- windows */
+
+/**
+ * The windows on screen, the way the taskbar sees them.
+ *
+ * Asking each process for its "main window" misses half of them: every Store
+ * app's window belongs to one shared host process, and Explorer owns the
+ * desktop as well as the folders. So this walks the real list of top-level
+ * windows and keeps the ones a person would call a window — visible, titled,
+ * not a tool palette, not hidden by Windows itself.
+ */
+const WINDOW_API = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class JarvisWin {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int s);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  public static List<string[]> List() {
+    var found = new List<string[]>();
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h) || GetWindow(h, 4) != IntPtr.Zero) return true;
+      if ((GetWindowLong(h, -20) & 0x80) != 0) return true;
+      int cloaked = 0;
+      DwmGetWindowAttribute(h, 14, out cloaked, 4);
+      if (cloaked != 0) return true;
+      var title = new StringBuilder(512);
+      GetWindowText(h, title, 512);
+      if (title.Length == 0) return true;
+      var cls = new StringBuilder(256);
+      GetClassName(h, cls, 256);
+      uint pid;
+      GetWindowThreadProcessId(h, out pid);
+      found.Add(new string[] { h.ToInt64().ToString(), pid.ToString(), cls.ToString(), title.ToString() });
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+`
+
+/** Parts of Windows' own furniture. Closing these is closing the desktop. */
+const SHELL_CLASSES = new Set([
+  'Progman',
+  'WorkerW',
+  'Shell_TrayWnd',
+  'Shell_SecondaryTrayWnd',
+  'Windows.UI.Core.CoreWindow',
+])
+
+/** JARVIS's own window, which "close everything" must never include. */
+const isSelf = (title) => /^J\.A\.R\.V\.I\.S\./i.test(title)
+
+export async function listWindows() {
+  if (!WIN) return []
+  const result = await powershell(
+    `${WINDOW_API}
+$rows = foreach ($w in [JarvisWin]::List()) {
+  $p = Get-Process -Id ([int]$w[1]) -ErrorAction SilentlyContinue
+  [pscustomobject]@{ h = $w[0]; cls = $w[2]; title = $w[3]; proc = $(if ($p) { $p.ProcessName } else { '' }) }
+}
+ConvertTo-Json @($rows) -Compress
+`,
+  )
+  if (!result.ok) return []
+  try {
+    const parsed = JSON.parse(result.out || '[]')
+    return (Array.isArray(parsed) ? parsed : [parsed])
+      .filter((w) => w && /^\d+$/.test(String(w.h)) && !SHELL_CLASSES.has(w.cls))
+      .map((w) => ({
+        handle: String(w.h),
+        title: String(w.title ?? ''),
+        proc: String(w.proc ?? ''),
+        self: isSelf(String(w.title ?? '')),
+      }))
+  } catch {
+    return []
+  }
+}
+
+/** What people call a program, against what its process is actually named. */
+const WINDOW_ALIASES = {
+  'file explorer': 'explorer',
+  files: 'explorer',
+  folder: 'explorer',
+  folders: 'explorer',
+  edge: 'msedge',
+  'microsoft edge': 'msedge',
+  'google chrome': 'chrome',
+  word: 'winword',
+  'microsoft word': 'winword',
+  powerpoint: 'powerpnt',
+  'vs code': 'code',
+  'visual studio code': 'code',
+  'task manager': 'taskmgr',
+  'command prompt': 'cmd',
+  terminal: 'windowsterminal',
+  'windows terminal': 'windowsterminal',
+  paint: 'mspaint',
+  settings: 'systemsettings',
+}
+
+const EVERYTHING = new Set(['all', 'everything', 'all windows', 'every window', 'all apps'])
+
+/**
+ * Which open windows a spoken name means. The program's own name wins; only
+ * if no program is called that does a word in a window's title count, so
+ * "close chrome" does not also close a document that mentions Chrome.
+ */
+export function matchWindows(windows, name) {
+  const wanted = squash(String(name ?? ''))
+  if (!wanted) return []
+  if (EVERYTHING.has(wanted)) return windows.filter((w) => !w.self)
+  const proc = WINDOW_ALIASES[wanted] ?? wanted.replace(/ /g, '')
+  // He may be asked to close himself by name, and only by name.
+  const pool = wanted.includes('jarvis') ? windows : windows.filter((w) => !w.self)
+  const byProc = pool.filter((w) => w.proc.toLowerCase() === proc)
+  if (byProc.length) return byProc
+  return pool.filter((w) => ` ${squash(w.title)} `.includes(` ${wanted} `))
+}
+
+const SHOW = { minimize: 6, maximize: 3, restore: 9 }
+export const WINDOW_ACTIONS = ['close', 'minimize', 'maximize', 'restore', 'focus']
+
+const describe = (hits) => {
+  const names = [...new Set(hits.map((w) => w.title.split(' - ').pop().trim() || w.proc))]
+  return names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ')
+}
+
+/**
+ * Close, minimise, maximise, restore or bring forward the windows of a named
+ * program. Closing is the polite kind — the same message the X button sends —
+ * so a document with unsaved changes still gets to ask about them.
+ */
+export async function windowAction(name, action = 'close') {
+  if (!WIN) return fail('Window control is only available on Windows.')
+  if (!WINDOW_ACTIONS.includes(action)) return fail(`Window actions are: ${WINDOW_ACTIONS.join(', ')}.`)
+  const hits = matchWindows(await listWindows(), name)
+  if (!hits.length) return fail(`No open window matches "${String(name ?? '').slice(0, 80)}".`)
+
+  // Handles came from Windows a moment ago and are digits only; checked in
+  // listWindows. They are the one thing interpolated into the script.
+  const handles = hits.map((w) => w.handle).join(',')
+  const body =
+    action === 'close'
+      ? '[void][JarvisWin]::PostMessage([IntPtr]$h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)'
+      : action === 'focus'
+        ? '[void][JarvisWin]::ShowWindowAsync([IntPtr]$h, 9); [void][JarvisWin]::SetForegroundWindow([IntPtr]$h)'
+        : `[void][JarvisWin]::ShowWindowAsync([IntPtr]$h, ${SHOW[action]})`
+  const done = await powershell(`${WINDOW_API}\nforeach ($h in @(${handles})) { ${body} }`)
+  if (!done.ok) return fail('Windows did not accept that.')
+
+  const what = describe(hits)
+  if (action === 'close') {
+    return ok(`Closed ${what}. Anything with unsaved work will ask before it goes.`)
+  }
+  const verb = { minimize: 'Minimised', maximize: 'Maximised', restore: 'Restored', focus: 'Brought forward' }[action]
+  return ok(`${verb} ${what}.`)
+}
+
+/* ----------------------------------------------------------- administrator */
+
+/** Long enough for any sensible command, short enough to read before approving. */
+const ADMIN_MAX = 3000
+
+/**
+ * Run one PowerShell command as administrator.
+ *
+ * This function does not decide whether that is allowed — its caller must
+ * already hold the owner's approval from the dashboard. What it adds is the
+ * second lock, which is not ours to remove: the command is started through
+ * Windows' own elevation prompt, so nothing runs with administrator rights
+ * until the person at the machine says yes to Windows as well.
+ *
+ * The command travels as an encoded argument rather than through a script
+ * file, so there is no file on disk that something else could swap between
+ * the approval and the run.
+ */
+export async function runElevated(command) {
+  if (!WIN) return fail('Administrator commands are only available on Windows.')
+  if (!ADMIN) return fail('Administrator access is switched off. Set JARVIS_ADMIN=1 to allow it.')
+  const text = String(command ?? '').trim()
+  if (!text) return fail('No command was given.')
+  if (text.length > ADMIN_MAX) return fail('That command is too long to review and approve.')
+
+  const outFile = join(tmpdir(), `jarvis-admin-${randomBytes(8).toString('hex')}.txt`)
+  const inner =
+    `$ErrorActionPreference = 'Continue'\n` +
+    `& {\n${text}\n} *>&1 | Out-String -Width 200 | Set-Content -LiteralPath ${psQuote(outFile)} -Encoding UTF8\n`
+  const encoded = Buffer.from(inner, 'utf16le').toString('base64')
+  const result = await powershell(
+    `
+try {
+  $p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand','${encoded}'
+  exit $p.ExitCode
+} catch {
+  exit 1223
+}
+`,
+    5 * 60_000,
+  )
+  let output = ''
+  try {
+    output = (await readFile(outFile, 'utf8')).replace(/^﻿/, '').trim()
+  } catch {
+    /* nothing was written: it never started, or it printed nothing */
+  }
+  await rm(outFile, { force: true }).catch(() => {})
+
+  if (result.code === 1223) return fail('It was declined at the Windows administrator prompt, so nothing ran.')
+  const shown = output.length > 4000 ? `${output.slice(0, 4000)}\n… (cut short)` : output
+  if (!result.ok) return fail(shown || 'The command did not finish successfully.')
+  return ok(shown || 'Done. The command printed nothing.')
 }
 
 /* ----------------------------------------------------------------- folders */
@@ -361,6 +734,8 @@ export async function pcAction(kind, value, extra) {
       return volume(value, extra)
     case 'power':
       return power(value)
+    case 'window':
+      return windowAction(value, extra ?? 'close')
     default:
       return fail('Unknown action.')
   }
@@ -377,20 +752,100 @@ const reply = (result) => ({
  * The same actions, as tools the model can call — so "open my downloads" and
  * "turn it down a bit" work by voice. Only built when PC control is on.
  */
-export function pcServer() {
+export function pcServer({ ask, send } = {}) {
+  const adminTools = ADMIN
+    ? [
+        tool(
+          'run_as_admin',
+          'Run one PowerShell command with administrator rights. Use ONLY when the task ' +
+            'cannot be done without them (installing for all users, services, system ' +
+            'settings, protected folders). The exact command is shown to the user on screen ' +
+            'and nothing runs unless they press Approve there and then accept the Windows ' +
+            'prompt. Before calling, tell them in one short sentence what you are about to ' +
+            'ask approval for. To start a program as administrator, the command is ' +
+            'Start-Process with its path.',
+          {
+            command: z.string().describe('The PowerShell to run, exactly as it will be shown.'),
+            reason: z.string().describe('One plain sentence: what this does and why, for the approval box.'),
+          },
+          async (a) => {
+            if (!ask) return reply(fail('The dashboard is not connected, so nobody can approve this.'))
+            // The page gives up on a turn that sends it nothing for two
+            // minutes. Reading a command and answering Windows can take
+            // longer than that, so say "still here" while we wait.
+            const alive = setInterval(() => send?.({ type: 'waiting' }), 30_000)
+            try {
+              let answer
+              try {
+                answer = await ask('confirm', { reason: a.reason, command: a.command }, 90_000)
+              } catch {
+                return reply(fail('Nobody approved it on screen in time, so nothing ran.'))
+              }
+              if (answer?.approved !== true) return reply(fail('They declined on screen. Nothing ran.'))
+              return reply(await runElevated(a.command))
+            } finally {
+              clearInterval(alive)
+            }
+          },
+        ),
+      ]
+    : []
+
   return createSdkMcpServer({
     name: 'jarvis_pc',
     version: '1.0.0',
     instructions:
-      "Controls for the user's own computer: open applications, folders, websites " +
-      'and settings pages, change the volume, lock, sleep, restart or shut down.',
+      "Controls for the user's own computer: open and close applications and windows, " +
+      'open folders, websites and settings pages, change the volume, lock, sleep, restart ' +
+      'or shut down.',
     alwaysLoad: true,
     tools: [
+      ...adminTools,
+      tool(
+        'close_app',
+        'Close the open windows of a program by name, e.g. "chrome", "notepad", "spotify", ' +
+          '"file explorer" — or "all" for every window. This is the same as pressing X: a ' +
+          'program with unsaved work will ask the user first.',
+        { name: z.string().describe('The program or window name as a person would say it, or "all".') },
+        async (a) => reply(await pcAction('window', a.name, 'close')),
+      ),
+      tool(
+        'window',
+        'Minimise, maximise, restore or bring forward the windows of a program by name.',
+        {
+          name: z.string(),
+          action: z.enum(['minimize', 'maximize', 'restore', 'focus']),
+        },
+        async (a) => reply(await pcAction('window', a.name, a.action)),
+      ),
+      tool(
+        'list_windows',
+        'List the windows that are open on the computer right now.',
+        {},
+        async () => {
+          const open = (await listWindows()).filter((w) => !w.self)
+          return {
+            content: [
+              { type: 'text', text: open.map((w) => `${w.title} (${w.proc})`).join('\n') || 'No windows are open.' },
+            ],
+          }
+        },
+      ),
+      tool(
+        'show_app_menu',
+        'Open the on-screen menu of every installed application, for the user to browse.',
+        {},
+        async () => {
+          send?.({ type: 'apps' })
+          return { content: [{ type: 'text', text: 'The application menu is open.' }] }
+        },
+      ),
       tool(
         'open_app',
         'Open an installed application on the computer by name, e.g. "notepad", "chrome", ' +
-          '"spotify", "task manager". If nothing matches, say so plainly; use list_apps to see ' +
-          'what is installed.',
+          '"spotify", "whatsapp", "task manager". This starts the real program on the PC, ' +
+          'not a web page. If nothing matches, say so plainly; use list_apps to see what is ' +
+          'installed.',
         { name: z.string().describe('The application name as a person would say it.') },
         async (a) => reply(await pcAction('app', a.name)),
       ),

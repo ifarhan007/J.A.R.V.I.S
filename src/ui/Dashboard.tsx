@@ -88,10 +88,60 @@ type IconName =
   | 'full'
   | 'send'
   | 'pulse'
+  | 'cpu'
+  | 'ram'
+  | 'disk'
+  | 'more'
+  | 'up'
+  | 'down'
+  | 'bolt'
+  | 'core'
+  | 'clock'
 
-function Icon({ name }: { name: IconName }) {
+export function Icon({ name }: { name: IconName }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" aria-hidden="true">
+      {name === 'cpu' && (
+        <>
+          <rect x="6" y="6" width="12" height="12" rx="1.4" />
+          <rect x="9.6" y="9.6" width="4.8" height="4.8" />
+          <path d="M9 2.6V6M12 2.6V6M15 2.6V6M9 18v3.4M12 18v3.4M15 18v3.4M2.6 9H6M2.6 12H6M2.6 15H6M18 9h3.4M18 12h3.4M18 15h3.4" />
+        </>
+      )}
+      {name === 'ram' && (
+        <>
+          <rect x="2.6" y="7" width="18.8" height="8.6" rx="1" />
+          <path d="M6.4 10v2.6M10 10v2.6M14 10v2.6M17.6 10v2.6M5 15.6v2.8M8.5 15.6v2.8M12 15.6v2.8M15.5 15.6v2.8M19 15.6v2.8" />
+        </>
+      )}
+      {name === 'disk' && (
+        <>
+          <ellipse cx="12" cy="6" rx="7.6" ry="2.8" />
+          <path d="M4.4 6v12c0 1.5 3.4 2.8 7.6 2.8s7.6-1.3 7.6-2.8V6M4.4 10c0 1.5 3.4 2.8 7.6 2.8s7.6-1.3 7.6-2.8M4.4 14c0 1.5 3.4 2.8 7.6 2.8s7.6-1.3 7.6-2.8" />
+        </>
+      )}
+      {name === 'more' && (
+        <>
+          <circle className="ico-solid" cx="5.5" cy="12" r="1.9" />
+          <circle className="ico-solid" cx="12" cy="12" r="1.9" />
+          <circle className="ico-solid" cx="18.5" cy="12" r="1.9" />
+        </>
+      )}
+      {name === 'up' && <path d="M12 20V5M6 11l6-6 6 6" />}
+      {name === 'down' && <path d="M12 4v15M6 13l6 6 6-6" />}
+      {name === 'bolt' && <path d="M13 2.6L5 13.4h6l-1 8 8-10.8h-6z" />}
+      {name === 'core' && (
+        <>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2.6v4M12 17.4v4M2.6 12h4M17.4 12h4M5.4 5.4l2.8 2.8M15.8 15.8l2.8 2.8M18.6 5.4l-2.8 2.8M8.2 15.8l-2.8 2.8" />
+        </>
+      )}
+      {name === 'clock' && (
+        <>
+          <circle cx="12" cy="12" r="9.2" />
+          <path d="M12 6.4V12l3.6 2.2" />
+        </>
+      )}
       {name === 'download' && <path d="M12 3v11.5M7 10l5 5 5-5M3.5 16.5v4h17v-4" />}
       {name === 'note' && <path d="M6 2.8h8.5l4 4v14.4H6zM14 2.8v4.4h4.4M9 11.5h6.5M9 15h6.5" />}
       {name === 'calc' && (
@@ -165,18 +215,6 @@ function Icon({ name }: { name: IconName }) {
   )
 }
 
-/** Four rising bars. Lit when the link they stand for is up. */
-function Bars({ on }: { on: boolean }) {
-  return (
-    <span className="bars" data-on={on ? '1' : '0'} aria-hidden="true">
-      <i />
-      <i />
-      <i />
-      <i />
-    </span>
-  )
-}
-
 /* ------------------------------------------------------------------ frames */
 
 /** A panel: cut-cornered frame, a titled header, and whatever goes inside. */
@@ -210,7 +248,7 @@ function Panel({
 
 /* ----------------------------------------------------------------- top bar */
 
-function TopBar({ brand, online }: { brand: boolean; online: boolean }) {
+function TopBar({ brand }: { brand: boolean }) {
   const now = useNow(1000)
   const [time, meridiem] = clockParts(now)
   const date = now.toLocaleDateString('en-US', {
@@ -233,9 +271,15 @@ function TopBar({ brand, online }: { brand: boolean; online: boolean }) {
       </svg>
 
       <div className="dt-left">
-        <span className="dt-tag">
+        <div className="dt-org">
           <span>{profile.org}</span>
-        </span>
+          <span className="db-slashes" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+        </div>
+        <div className="dt-motto">Innovation · Technology · A better tomorrow</div>
       </div>
 
       <div className="dt-brand">
@@ -254,7 +298,6 @@ function TopBar({ brand, online }: { brand: boolean; online: boolean }) {
           {time}
           <small>{meridiem}</small>
         </span>
-        <Bars on={online} />
       </div>
     </header>
   )
@@ -262,57 +305,41 @@ function TopBar({ brand, online }: { brand: boolean; online: boolean }) {
 
 /* --------------------------------------------------------- system overview */
 
-/** A wireframe helm for the overview panel — the eyes light with the phase. */
-function Helm() {
+const pct = (n: number | null | undefined) => (n == null ? '—' : `${Math.round(n)}%`)
+
+function Gauge({ icon, label, value }: { icon: IconName; label: string; value: number | null | undefined }) {
   return (
-    <svg className="helm" viewBox="0 0 120 140" aria-hidden="true">
-      <path
-        className="helm-line"
-        d="M60 6C86 6 104 22 106 48L108 84C108 98 100 110 92 118L78 132H42L28 118C20 110 12 98 12 84L14 48C16 22 34 6 60 6Z"
-      />
-      <path className="helm-line" d="M34 40L60 34L86 40L90 72L80 96L72 118H48L40 96L30 72Z" />
-      <path
-        className="helm-line helm-dim"
-        d="M34 40L44 57L60 59L76 57L86 40M60 6V34M36 19L45 37M84 19L75 37M30 72L14 62M90 72L106 62M40 96L24 104M80 96L96 104M48 118L52 109H68L72 118M52 102H68"
-      />
-      <path className="helm-eye" d="M37 66L55 70L53 77L38 74Z" />
-      <path className="helm-eye" d="M83 66L65 70L67 77L82 74Z" />
-    </svg>
+    <>
+      <Icon name={icon} />
+      <span className="ov-k">{label}</span>
+      <span className="ds-bar">
+        <i style={{ width: `${Math.max(0, Math.min(100, value ?? 0))}%` }} />
+      </span>
+      <span className="ov-v">{pct(value)}</span>
+    </>
   )
 }
 
-/** 11520 -> "3h 12m"; a machine up for days reads in days. */
-function formatUptime(seconds: number | undefined): string {
-  if (seconds == null) return '—'
-  const d = Math.floor(seconds / 86400)
-  const h = Math.floor((seconds % 86400) / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`
-}
-
-function Overview({ place, stats }: { place: Place; stats: SystemStats | null }) {
-  const phase = useStore((s) => s.phase)
-  const location = profile.location || place.country || place.city
-
+/** The machine's load at a glance: the three gauges and the link's traffic. */
+function Overview({ stats }: { stats: SystemStats | null }) {
   return (
     <Panel title="System Overview" className="dash-overview">
-      <div className="do-grid">
-        <Helm />
-        <dl className="do-rows">
-          <dt>Status</dt>
-          <dd className="do-status" data-rest={phase === 'dormant' || phase === 'waking' ? '1' : '0'}>
-            {STATUS[phase]}
-          </dd>
-          <dt>Mode</dt>
-          {/* Says what he is actually allowed to do, not what sounds good. */}
-          <dd>{stats?.pc ? 'Operator' : 'Assistant'}</dd>
-          <dt>User</dt>
-          <dd>{profile.user || 'Guest'}</dd>
-          <dt>Location</dt>
-          <dd>{location}</dd>
-          <dt>Uptime</dt>
-          <dd>{formatUptime(stats?.uptime)}</dd>
-        </dl>
+      <div className="ov-grid">
+        <Gauge icon="cpu" label="CPU usage" value={stats?.cpu} />
+        <Gauge icon="ram" label="RAM usage" value={stats?.mem} />
+        <Gauge icon="disk" label="Disk usage" value={stats?.disk} />
+        <Icon name="browser" />
+        <span className="ov-k">Network</span>
+        <span className="ov-net">
+          <span>
+            <Icon name="up" />
+            {stats?.net ? formatRate(stats.net.up) : '—'}
+          </span>
+          <span>
+            <Icon name="down" />
+            {stats?.net ? formatRate(stats.net.down) : '—'}
+          </span>
+        </span>
       </div>
     </Panel>
   )
@@ -320,20 +347,80 @@ function Overview({ place, stats }: { place: Place; stats: SystemStats | null })
 
 /* ------------------------------------------------------------ quick access */
 
+type Tile = { icon: IconName; label: string; hint: string; run: () => void; alert?: boolean }
+
+/**
+ * The shutdown tile. Two presses, like the power buttons in the status bar:
+ * the first arms it and says so, the second within four seconds does it, and
+ * for the thirty seconds Windows then waits the same tile calls it off.
+ */
+function useShutdownTile(): Tile {
+  const [state, setState] = useState<'idle' | 'armed' | 'pending'>('idle')
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const after = (ms: number) => {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => setState('idle'), ms)
+  }
+
+  if (state === 'pending') {
+    return {
+      icon: 'power',
+      label: 'Cancel',
+      hint: 'Shutting down in 30 seconds — press to cancel',
+      alert: true,
+      run: () => {
+        clearTimeout(timer.current)
+        setState('idle')
+        void pc('power', 'cancel')
+      },
+    }
+  }
+  if (state === 'armed') {
+    return {
+      icon: 'power',
+      label: 'Confirm?',
+      hint: 'Press again to shut the computer down',
+      alert: true,
+      run: () => {
+        void pc('power', 'shutdown').then((r) => {
+          if (r.ok) {
+            setState('pending')
+            after(30000)
+          } else setState('idle')
+        })
+      },
+    }
+  }
+  return {
+    icon: 'power',
+    label: 'Shutdown',
+    hint: 'Shut the computer down (asks you to confirm)',
+    run: () => {
+      setState('armed')
+      after(4000)
+    },
+  }
+}
+
 function QuickAccess({ operator }: { operator: boolean }) {
+  const shutdown = useShutdownTile()
+  const openApps = () => useStore.getState().setAppsOpen(true)
+
   // With PC control on, each tile opens the real thing on this computer. With
   // it off the bridge will refuse, so the tiles fall back to what a page can
   // do by itself rather than sitting there as buttons that only raise errors.
-  const tiles: { icon: IconName; label: string; hint: string; run: () => void }[] = operator
+  const tiles: Tile[] = operator
     ? [
         { icon: 'files', label: 'Files', hint: 'Open File Explorer', run: () => void pc('folder', 'home') },
         { icon: 'browser', label: 'Browser', hint: 'Open your browser', run: () => void pc('website', profile.browserUrl) },
         { icon: 'settings', label: 'Settings', hint: 'Open Windows Settings', run: () => void pc('settings', 'home') },
-        { icon: 'download', label: 'Downloads', hint: 'Open your Downloads folder', run: () => void pc('folder', 'downloads') },
-        { icon: 'note', label: 'Notepad', hint: 'Open Notepad', run: () => void pc('app', 'notepad') },
+        shutdown,
+        { icon: 'pulse', label: 'Task Manager', hint: 'Open Task Manager', run: () => void pc('app', 'task manager') },
         { icon: 'calc', label: 'Calculator', hint: 'Open Calculator', run: () => void pc('app', 'calculator') },
-        { icon: 'tasks', label: 'Tasks', hint: 'Open Task Manager', run: () => void pc('app', 'task manager') },
-        { icon: 'pulse', label: 'Diagnose', hint: 'Voice diagnostics panel', run: toggleDiagnostics },
+        { icon: 'note', label: 'Notes', hint: 'Open Notepad', run: () => void pc('app', 'notepad') },
+        { icon: 'more', label: 'More', hint: 'Every application installed on this PC', run: openApps },
       ]
     : [
         {
@@ -355,11 +442,12 @@ function QuickAccess({ operator }: { operator: boolean }) {
   return (
     <Panel title="Quick Access" className={`dash-quick${operator ? ' dash-quick-wide' : ''}`}>
       <div className="dq-grid">
-        {tiles.map((t) => (
+        {tiles.map((t, i) => (
           <button
-            key={t.label}
+            key={i}
             type="button"
             className="dq-tile"
+            data-alert={t.alert ? '1' : '0'}
             title={t.hint}
             onClick={(e) => {
               // Give the focus back, or the next press of the space bar — which
@@ -479,8 +567,11 @@ function VoicePanel({ hints }: { hints: boolean }) {
     >
       <div className="dv-grid">
         <MicButton />
-        <div className="dv-text" ref={scroller} aria-live="polite">
-          {body}
+        <div className="dv-side">
+          <Waveform />
+          <div className="dv-text" ref={scroller} aria-live="polite">
+            {body}
+          </div>
         </div>
       </div>
     </Panel>
@@ -489,86 +580,129 @@ function VoicePanel({ hints }: { hints: boolean }) {
 
 /* ----------------------------------------------------------- system status */
 
-const pct = (n: number | null | undefined) => (n == null ? '—' : `${Math.round(n)}%`)
+/** 45917 -> "12:45:17"; hours run past 24 rather than rolling into days. */
+function formatClock(seconds: number): string {
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${two(Math.floor(seconds / 3600))}:${two(Math.floor((seconds % 3600) / 60))}:${two(seconds % 60)}`
+}
 
-function Gauge({ label, value }: { label: string; value: number | null | undefined }) {
+/**
+ * Uptime that ticks every second, though the bridge is only asked every two:
+ * the moment the machine started is worked out once and the clock counts on
+ * from it.
+ */
+function Uptime({ seconds }: { seconds: number | undefined }) {
+  const now = useNow(1000)
+  const bootAt = useRef<number | null>(null)
+  if (seconds != null && bootAt.current == null) bootAt.current = Date.now() - seconds * 1000
+  if (bootAt.current == null) return <>—</>
+  return <>{formatClock(Math.max(0, Math.floor((now.getTime() - bootAt.current) / 1000)))}</>
+}
+
+/** Recent network throughput as a row of bars, scaled to its own peak and
+ *  floored at 8 KB/s so an idle link draws a quiet row, not amplified noise. */
+function TrafficBars({ data }: { data: number[] }) {
+  const peak = Math.max(8192, ...data)
+  const SLOTS = 44
+  const padded = [...Array(Math.max(0, SLOTS - data.length)).fill(0), ...data.slice(-SLOTS)] as number[]
   return (
-    <>
-      <span className="ds-k">{label}</span>
-      <span className="ds-bar">
-        <i style={{ width: `${Math.max(0, Math.min(100, value ?? 0))}%` }} />
-      </span>
-      <span className="ds-v">{pct(value)}</span>
-    </>
+    <div className="ds-chart" aria-hidden="true">
+      {padded.map((v, i) => (
+        <i key={i} style={{ height: `${Math.max(4, (v / peak) * 100)}%` }} />
+      ))}
+    </div>
   )
 }
 
-/** Recent throughput as a trace. Scaled to its own peak, floored at 8 KB/s so
- *  an idle link draws a quiet line rather than amplified noise. */
-function Trace({ data }: { data: number[] }) {
-  const points = useMemo(() => {
-    if (data.length < 2) return '0,21 100,21'
-    const peak = Math.max(8192, ...data)
-    return data
-      .map((v, i) => {
-        const x = (i / (data.length - 1)) * 100
-        const y = 21 - (v / peak) * 18
-        return `${x.toFixed(1)},${y.toFixed(1)}`
-      })
-      .join(' ')
-  }, [data])
+function SystemStatus({
+  stats,
+  traffic,
+  online,
+}: {
+  stats: SystemStats | null
+  traffic: number[]
+  online: boolean
+}) {
+  const phase = useStore((s) => s.phase)
+  const core = !online ? 'Offline' : isBusy(phase) ? 'Active' : phase === 'listening' ? 'Listening' : 'Ready'
+  const freeGb = stats?.memFree != null ? `${(stats.memFree / 1024).toFixed(1)} GB` : '—'
 
-  return (
-    <svg className="ds-trace" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={points} />
-    </svg>
-  )
-}
-
-function SystemStatus({ stats, traffic }: { stats: SystemStats | null; traffic: number[] }) {
   return (
     <Panel title="System Status" className="dash-status">
-      <div className="ds-grid">
-        <Gauge label="CPU usage" value={stats?.cpu} />
-        <Gauge label="RAM usage" value={stats?.mem} />
-        <Gauge label="Disk usage" value={stats?.disk} />
-        <span className="ds-k">Network</span>
-        <Trace data={traffic} />
-        <span className="ds-v ds-rate">
-          {stats?.net ? formatRate(stats.net.down + stats.net.up) : '—'}
+      <div className="ds-rows">
+        <Icon name="bolt" />
+        <span className="ds-k">Power status</span>
+        <span className="ds-v ds-live" data-on={online ? '1' : '0'}>
+          <b />
+          {online ? 'Online' : 'Offline'}
+        </span>
+
+        <Icon name="core" />
+        <span className="ds-k">AI core</span>
+        <span className="ds-core">
+          <span className="ds-bar">
+            <i style={{ width: online ? '100%' : '0%' }} />
+          </span>
+          <span className="ds-v">{core}</span>
+        </span>
+
+        {/* The drawing this follows shows a temperature here. Windows only
+            gives that reading to an administrator, so this shows something
+            that can actually be measured instead of a number made up. */}
+        <Icon name="ram" />
+        <span className="ds-k">Memory free</span>
+        <span className="ds-v ds-plain">{freeGb}</span>
+
+        <Icon name="clock" />
+        <span className="ds-k">Uptime</span>
+        <span className="ds-v">
+          <Uptime seconds={stats?.uptime} />
         </span>
       </div>
+      <TrafficBars data={traffic} />
     </Panel>
   )
 }
 
 /* ------------------------------------------------------------- world clock */
 
+const CITIES: { city: string; zone: string; lat: number; lon: number }[] = [
+  { city: 'New York', zone: 'America/New_York', lat: 40.7, lon: -74.0 },
+  { city: 'London', zone: 'Europe/London', lat: 51.5, lon: -0.1 },
+  { city: 'Tokyo', zone: 'Asia/Tokyo', lat: 35.7, lon: 139.7 },
+]
+
 function WorldClock({ place }: { place: Place }) {
   const now = useNow(1000)
-  const [time, meridiem] = clockParts(now)
-  const [x, y] = project(place.lat, place.lon)
+  const rows = useMemo(() => {
+    const local = { city: place.city, zone: undefined as string | undefined, lat: place.lat, lon: place.lon, here: true }
+    const others = CITIES.filter((c) => c.city !== place.city).map((c) => ({ ...c, here: false }))
+    return [...others.slice(0, 3), local]
+  }, [place])
 
   return (
     <Panel title="World Clock" className="dash-clock">
       <div className="dc-wrap">
         <svg className="dc-map" viewBox={`0 0 ${MAP_W} ${MAP_H}`} aria-hidden="true">
           <path className="dc-land" d={LAND_PATH} />
-          <g transform={`translate(${x} ${y})`}>
-            <circle className="dc-ping" r="7" />
-            <circle className="dc-pin" r="2.4" />
-          </g>
+          {rows.map((r) => {
+            const [x, y] = project(r.lat, r.lon)
+            return (
+              <g key={r.city} transform={`translate(${x} ${y})`}>
+                {r.here && <circle className="dc-ping" r="7" />}
+                <circle className={r.here ? 'dc-pin' : 'dc-pin dc-pin-far'} r={r.here ? 2.6 : 1.8} />
+              </g>
+            )
+          })}
         </svg>
-        <div className="dc-foot">
-          <span className="dc-city">
-            {place.city}
-            {place.code && `, ${place.code}`}
-          </span>
-          <span className="dc-time">
-            {time}
-            <small>{meridiem}</small>
-          </span>
-        </div>
+        <ul className="dc-list">
+          {rows.map((r) => (
+            <li key={r.city} data-here={r.here ? '1' : '0'}>
+              <span>{r.city}</span>
+              <span>{now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: r.zone })}</span>
+            </li>
+          ))}
+        </ul>
       </div>
     </Panel>
   )
@@ -576,22 +710,45 @@ function WorldClock({ place }: { place: Place }) {
 
 /* -------------------------------------------------------- active processes */
 
-function Processes({ stats }: { stats: SystemStats | null }) {
-  const rows = stats?.procs.slice(0, 4) ?? []
+function Processes({ stats, operator }: { stats: SystemStats | null; operator: boolean }) {
+  const rows = stats?.procs.slice(0, 5) ?? []
+  const total = stats?.memTotal ?? 0
   const peak = Math.max(1, ...rows.map((p) => p.mb))
   return (
-    <Panel title="Active Processes" className="dash-procs">
+    <Panel
+      title="Active Processes"
+      className="dash-procs"
+      aside={
+        operator ? (
+          <button
+            type="button"
+            className="dpr-all"
+            title="Open Task Manager"
+            onClick={(e) => {
+              e.currentTarget.blur()
+              void pc('app', 'task manager')
+            }}
+          >
+            View all <Icon name="send" />
+          </button>
+        ) : undefined
+      }
+    >
       {rows.length === 0 ? (
         <div className="dpr-empty">{stats ? 'Nothing to report' : 'No telemetry'}</div>
       ) : (
         <ul className="dpr-list">
           {rows.map((p) => (
-            <li key={p.name} style={{ ['--share' as string]: `${(p.mb / peak) * 100}%` }}>
+            <li key={p.name}>
               <span className="dpr-glyph" aria-hidden="true">
                 {p.name.charAt(0)}
               </span>
               <span className="dpr-name">{p.name}</span>
-              <span className="dpr-mem">{p.mb.toLocaleString('en-US')} MB</span>
+              <span className="ds-bar">
+                <i style={{ width: `${(p.mb / peak) * 100}%` }} />
+              </span>
+              {/* Share of this machine's memory, which is what the bar is of. */}
+              <span className="dpr-mem">{total ? `${((p.mb / total) * 100).toFixed(1)}%` : `${p.mb} MB`}</span>
             </li>
           ))}
         </ul>
@@ -644,7 +801,7 @@ function Waveform() {
 
       const { level, phase } = useStore.getState()
       const voiced = phase === 'listening' || phase === 'speaking' || phase === 'waking'
-      const want = voiced ? Math.max(level, 0.1) : isBusy(phase) ? 0.2 : 0.045
+      const want = voiced ? Math.max(level, 0.1) : isBusy(phase) ? 0.3 : 0.22
       energy += (want - energy) * 0.16
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -771,12 +928,27 @@ function CommandBar() {
 
 function Centre() {
   const reactor = useStore((s) => s.ui.reactor.visible)
+  const phase = useStore((s) => s.phase)
 
   return (
     <>
+      {/* The projector the reactor stands on. Decoration, like the reticle. */}
+      {reactor && (
+        <div className="dash-pedestal" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+          <i />
+        </div>
+      )}
       {reactor && <Reticle />}
       {reactor && <div className="dash-mark">J.A.R.V.I.S.</div>}
-      <Waveform />
+      {reactor && (
+        <div className="dash-state" data-rest={phase === 'dormant' || phase === 'waking' ? '1' : '0'}>
+          <b />
+          {STATUS[phase]}
+        </div>
+      )}
       <CommandBar />
     </>
   )
@@ -915,14 +1087,7 @@ function BottomBar({ online, operator }: { online: boolean; operator: boolean })
         <path className="f-hot" d="M350,46 L520,46" />
       </svg>
 
-      <div className="db-link" data-on={online ? '1' : '0'}>
-        <Icon name="link" />
-        <span className="db-link-text">
-          <span className="db-k">Connection status</span>
-          <span className="db-v">{linkText}</span>
-        </span>
-        <Bars on={online} />
-      </div>
+      <div className="db-motto">Smarter · Faster · Stronger</div>
 
       <div className="db-mid">
         {error ? (
@@ -943,11 +1108,18 @@ function BottomBar({ online, operator }: { online: boolean; operator: boolean })
       </div>
 
       <div className="db-tag">
-        <span className="db-tag-text">
-          {profile.org} <em>{'//'}</em> J.A.R.V.I.S. v5.0
-        </span>
         {operator && <PowerCluster />}
         <FullscreenButton />
+        <span className="db-conn" data-on={online ? '1' : '0'}>
+          {linkText}
+          <b />
+          <Icon name="link" />
+        </span>
+        <span className="db-slashes" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
       </div>
     </footer>
   )
@@ -965,7 +1137,7 @@ export function Dashboard() {
 
   return (
     <div className="dash">
-      <TopBar brand={chrome.brand} online={feed.online} />
+      <TopBar brand={chrome.brand} />
 
       {/* `systems` used to mean the one rail of integrations. It now governs
           the instrument panels as a group, so "hide the systems" still clears
@@ -973,7 +1145,7 @@ export function Dashboard() {
       <div className={`dash-col dash-left${chrome.systems ? '' : ' dash-col-solo'}`}>
         {chrome.systems && (
           <>
-            <Overview place={place} stats={feed.stats} />
+            <Overview stats={feed.stats} />
             <QuickAccess operator={operator} />
           </>
         )}
@@ -982,9 +1154,9 @@ export function Dashboard() {
 
       {chrome.systems && (
         <div className="dash-col dash-right">
-          <SystemStatus stats={feed.stats} traffic={feed.traffic} />
+          <SystemStatus stats={feed.stats} traffic={feed.traffic} online={feed.online} />
           <WorldClock place={place} />
-          <Processes stats={feed.stats} />
+          <Processes stats={feed.stats} operator={operator} />
         </div>
       )}
 

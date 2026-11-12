@@ -7,7 +7,40 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 process.env.JARVIS_PC_CONTROL = '1'
-const { pcAction, openWebsite } = await import('../bridge/pc.mjs')
+const { pcAction, openWebsite, matchWindows, runElevated, appIcon } = await import('../bridge/pc.mjs')
+
+const OPEN = [
+  { handle: '1', title: 'Inbox - Google Chrome', proc: 'chrome', self: false },
+  { handle: '2', title: 'Notes on Chrome extensions - Notepad', proc: 'notepad', self: false },
+  { handle: '3', title: 'Calculator', proc: 'ApplicationFrameHost', self: false },
+  { handle: '4', title: 'J.A.R.V.I.S.', proc: 'msedge', self: true },
+  { handle: '5', title: 'News - Microsoft Edge', proc: 'msedge', self: false },
+]
+const handles = (name) => matchWindows(OPEN, name).map((w) => w.handle)
+
+test('closing a program means its own windows, not ones that mention it', () => {
+  assert.deepEqual(handles('chrome'), ['1'])
+  assert.deepEqual(handles('Google Chrome'), ['1'])
+  assert.deepEqual(handles('calculator'), ['3'])
+  assert.deepEqual(handles('nothing like this'), [])
+  assert.deepEqual(handles(''), [])
+})
+
+test('JARVIS never closes his own window unless asked by name', () => {
+  assert.deepEqual(handles('edge'), ['5'])
+  assert.deepEqual(handles('all'), ['1', '2', '3', '5'])
+  assert.deepEqual(handles('jarvis'), ['4'])
+})
+
+test('administrator commands are refused unless switched on', async () => {
+  // JARVIS_ADMIN is not set in this process, so nothing may reach Windows.
+  assert.equal((await runElevated('whoami')).ok, false)
+})
+
+test('an icon is only ever served by the hash that was issued', async () => {
+  assert.equal(await appIcon('..\\..\\Windows\\win.ini'), null)
+  assert.equal(await appIcon(''), null)
+})
 
 const refused = async (kind, value) => {
   const result = await pcAction(kind, value)
@@ -38,6 +71,7 @@ test('settings pages, power actions and kinds are all closed sets', async () => 
   await refused('power', 'shutdown /s /t 0')
   await refused('volume', 'max; calc')
   await refused('shell', 'calc.exe')
+  await refused('window', 'notepad', 'kill -9')
 })
 
 test('an application that is not installed is not run', async () => {

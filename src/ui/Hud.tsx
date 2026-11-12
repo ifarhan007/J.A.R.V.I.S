@@ -4,6 +4,7 @@ import { useStore, accentFor } from '../store'
 import { Dashboard } from './Dashboard'
 import { BladeSweep, Blades } from './Blades'
 import { Effects } from './Effects'
+import { Overlays } from './Overlays'
 import { Pointer } from './Pointer'
 import { GestureGuide } from './GestureGuide'
 
@@ -81,6 +82,10 @@ export function Hud() {
           underneath the chrome. It is pointer-events: none and unmounts the
           instant it finishes. */}
       <Effects />
+
+      {/* The app menu and the administrator approval box: over everything
+          that is merely shown, under the pointer that aims at them. */}
+      <Overlays />
 
       {/* Above even the effects: the reticle shows where a press will land, and
           a press that lands under a flourish is a press you cannot aim. */}

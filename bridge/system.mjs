@@ -308,6 +308,9 @@ export async function systemSnapshot() {
       disk: round1(diskPct),
       net: sampleNet(),
       procs: sampleProcs(),
+      /** Installed and free memory in megabytes, for shares and "free". */
+      memTotal: Math.round(total / 1048576),
+      memFree: Math.round(os.freemem() / 1048576),
       /** Seconds since the machine started. */
       uptime: Math.round(os.uptime()),
     }

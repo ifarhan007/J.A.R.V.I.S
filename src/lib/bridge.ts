@@ -1,6 +1,8 @@
 import type { AskHandlers } from './anthropic'
 import type { Blade, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
+import { useStore } from '../store'
+import { requestApproval } from './approval'
 
 /**
  * Client for the local bridge (see bridge/server.mjs).
@@ -31,6 +33,7 @@ type Frame = {
   id?: string
   ask?: string
   reason?: string
+  command?: string
   mode?: string
   seconds?: number
   when?: string
@@ -203,6 +206,19 @@ function dispatch(ws: WebSocket) {
           .then(reply)
           .catch((err) => reply({ error: String(err?.message ?? err) }))
       }
+    } else if (msg.type === 'confirm' && msg.id) {
+      // An administrator command, waiting for a person to press yes or no.
+      const id = msg.id
+      requestApproval(
+        { id, reason: String(msg.reason ?? ''), command: String(msg.command ?? '') },
+        (payload) => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'reply', id, ...payload }))
+          }
+        },
+      )
+    } else if (msg.type === 'apps') {
+      useStore.getState().setAppsOpen(true)
     } else if (msg.type === 'ui' && msg.op) {
       // A `ui` frame with no args is normal — reset and clear take none — so an
       // absent args object is an empty one, not a reason to drop the command.

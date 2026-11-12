@@ -22,6 +22,11 @@ export type SystemStats = {
   procs: { name: string; mb: number }[]
   /** Seconds since the machine started. */
   uptime?: number
+  /** Installed and free memory, in megabytes. */
+  memTotal?: number
+  memFree?: number
+  /** Whether administrator commands may be requested (JARVIS_ADMIN=1). */
+  admin?: boolean
   /** Whether the bridge will act on the machine (JARVIS_PC_CONTROL=1). */
   pc?: boolean
 }

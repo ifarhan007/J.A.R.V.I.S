@@ -9,11 +9,27 @@ import { useStore } from '../store'
  * set JARVIS_PC_CONTROL=1. The set of actions is fixed on that side; this is
  * just the messenger.
  */
-export type PcKind = 'app' | 'folder' | 'website' | 'settings' | 'volume' | 'power'
+export type PcKind = 'app' | 'folder' | 'website' | 'settings' | 'volume' | 'power' | 'window'
 
 export type PcResult = { ok: boolean; message: string }
 
-export async function pc(kind: PcKind, value: string, extra?: number): Promise<PcResult> {
+export type InstalledApp = { name: string; icon: string | null }
+
+/** Every installed application, for the app menu. Empty if it cannot be read. */
+export async function installedApps(): Promise<InstalledApp[]> {
+  if (BACKEND !== 'bridge') return []
+  try {
+    const res = await fetch(`${BRIDGE_HTTP_URL}/apps`, { signal: AbortSignal.timeout(25000) })
+    const body = (await res.json()) as { apps?: InstalledApp[] }
+    return body.apps ?? []
+  } catch {
+    return []
+  }
+}
+
+export const appIconUrl = (id: string) => `${BRIDGE_HTTP_URL}/appicon?id=${id}`
+
+export async function pc(kind: PcKind, value: string, extra?: number | string): Promise<PcResult> {
   if (BACKEND !== 'bridge') {
     return report({ ok: false, message: 'PC control needs the bridge running.' })
   }
