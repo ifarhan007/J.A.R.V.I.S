@@ -156,8 +156,10 @@ export async function remoteAddress() {
     const s = JSON.parse(res.out)
     const online = s.BackendState === 'Running'
     const name = String(s.Self?.DNSName ?? '').replace(/\.$/, '')
-    const ips = (s.Self?.TailscaleIPs ?? []).filter((ip) => /^\d+\.\d+\.\d+\.\d+$/.test(ip))
-    return { installed: true, online, addresses: online ? [...ips, ...(name ? [name] : [])] : [] }
+    // The name, never the number. Tailscale hands a connection to this
+    // gateway only when it was addressed by the PC's name; the same request
+    // sent to its 100.x address is answered "not found" by Tailscale itself.
+    return { installed: true, online, addresses: online && name ? [name] : [] }
   } catch {
     return { installed: true, online: false, addresses: [] }
   }

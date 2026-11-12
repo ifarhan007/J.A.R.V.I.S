@@ -20,7 +20,7 @@
   p { margin: 14px 0; max-width: 30em; color: #c9eeff }
   ol { margin: 0 0 6px; padding-left: 1.2em; text-align: left; max-width: 30em; color: #c9eeff }
   form { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 320px }
-  input { height: 54px; border: 1px solid rgba(31,182,255,.5); border-radius: 8px; background: rgba(0,0,0,.5); color: #fff; text-align: center; font: 600 18px ui-monospace, monospace; outline: 0 }
+  input { height: 54px; border: 1px solid rgba(31,182,255,.5); border-radius: 8px; background: rgba(0,0,0,.5); color: #fff; text-align: center; font: 600 15px ui-monospace, monospace; outline: 0 }
   input:focus { border-color: #1fb6ff }
   button { height: 48px; border: 1px solid #1fb6ff; border-radius: 8px; background: #1fb6ff; color: #021019; font: 600 13px system-ui; letter-spacing: .16em; text-transform: uppercase }
   button.ghost { background: rgba(31,182,255,.14); color: #c9eeff; border-color: rgba(31,182,255,.5) }
@@ -38,7 +38,7 @@
     <li>Type the address it shows here.</li>
   </ol>
   <form id="f">
-    <input id="addr" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="100.x.x.x">
+    <input id="addr" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="my-pc.example.ts.net">
     <button type="submit">Connect</button>
     <button type="button" class="ghost" id="retry" hidden>Try again</button>
   </form>

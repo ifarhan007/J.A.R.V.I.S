@@ -372,8 +372,9 @@
   border-radius: 0.4em;
   background: rgba(0, 0, 0, 0.45);
   font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 1.7em;
+  font-size: 1.35em;
   text-align: center;
+  overflow-wrap: anywhere;
   color: #fff;
   user-select: text;
   text-shadow: 0 0 14px var(--dash-glow);
