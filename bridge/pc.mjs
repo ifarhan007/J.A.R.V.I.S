@@ -477,7 +477,8 @@ export function matchWindows(windows, name) {
   if (EVERYTHING.has(wanted)) return windows.filter((w) => !w.self)
   const proc = WINDOW_ALIASES[wanted] ?? wanted.replace(/ /g, '')
   // He may be asked to close himself by name, and only by name.
-  const pool = wanted.includes('jarvis') ? windows : windows.filter((w) => !w.self)
+  if (/\bjarvis\b|\bj a r v i s\b/.test(wanted)) return windows.filter((w) => w.self)
+  const pool = windows.filter((w) => !w.self)
   const byProc = pool.filter((w) => w.proc.toLowerCase() === proc)
   if (byProc.length) return byProc
   return pool.filter((w) => ` ${squash(w.title)} `.includes(` ${wanted} `))
