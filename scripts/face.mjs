@@ -1,0 +1,161 @@
+/**
+ * The face, finished: the interface built once into dist/ and served as plain
+ * files, instead of compiled on the fly by the development server.
+ *
+ * `npm start` keeps the development server, which recompiles as code changes
+ * and is what you want while working on JARVIS. The app uses this: it starts
+ * faster, uses less memory, and has no file watcher to trip over anything.
+ *
+ * The build is redone only when something it is made from is newer than it —
+ * the code, the page, the public files, the build settings, or .env.local,
+ * whose VITE_ settings (your name, the voice) are written into the build.
+ */
+
+import { spawn } from 'node:child_process'
+import { createReadStream } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
+import http from 'node:http'
+import { extname, join, resolve, sep } from 'node:path'
+
+/** The newest modification time under a path, files and folders alike. */
+async function newest(path) {
+  let info
+  try {
+    info = await stat(path)
+  } catch {
+    return 0
+  }
+  if (!info.isDirectory()) return info.mtimeMs
+  let latest = info.mtimeMs
+  for (const entry of await readdir(path)) {
+    latest = Math.max(latest, await newest(join(path, entry)))
+  }
+  return latest
+}
+
+const SOURCES = ['src', 'public', 'index.html', 'vite.config.ts', 'package.json', '.env.local']
+
+/** Whether dist/ is missing or older than anything it is built from. */
+export async function buildIsStale(root) {
+  const built = await newest(join(root, 'dist', 'index.html'))
+  if (!built) return true
+  for (const source of SOURCES) {
+    if ((await newest(join(root, source))) > built) return true
+  }
+  return false
+}
+
+/** Build the interface into dist/. Resolves true on success. */
+export function buildFace(root, log) {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--logLevel', 'warn'], {
+      cwd: root,
+      env: process.env,
+      windowsHide: true,
+    })
+    child.stdout.on('data', (d) => log?.write(d))
+    child.stderr.on('data', (d) => log?.write(d))
+    child.once('error', () => done(false))
+    child.once('exit', (code) => done(code === 0))
+  })
+}
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.wasm': 'application/wasm',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8',
+  '.onnx': 'application/octet-stream',
+  '.bin': 'application/octet-stream',
+  '.data': 'application/octet-stream',
+  '.tflite': 'application/octet-stream',
+  '.task': 'application/octet-stream',
+}
+
+/**
+ * Serve dist/ on this machine only. Both loopback addresses are bound, so
+ * http://localhost works whichever one the browser tries first — and the
+ * page's address is exactly what it was under the development server, which
+ * keeps the bridge's origin check and the window's saved settings as they were.
+ */
+export function serveFace(root, port) {
+  const dist = resolve(root, 'dist')
+  const handler = async (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405)
+      return res.end()
+    }
+    let path
+    try {
+      path = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname)
+    } catch {
+      res.writeHead(400)
+      return res.end()
+    }
+    let file = resolve(dist, `.${path}`)
+    if (file !== dist && !file.startsWith(dist + sep)) {
+      res.writeHead(404)
+      return res.end()
+    }
+    let info = await stat(file).catch(() => null)
+    if (info?.isDirectory()) {
+      file = join(file, 'index.html')
+      info = await stat(file).catch(() => null)
+    }
+    // A path with no file behind it and no extension is a page address: the
+    // app has one page, so it gets that page.
+    if (!info && !extname(path)) {
+      file = join(dist, 'index.html')
+      info = await stat(file).catch(() => null)
+    }
+    if (!info) {
+      res.writeHead(404)
+      return res.end()
+    }
+    const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream'
+    res.writeHead(200, {
+      'content-type': type,
+      'content-length': info.size,
+      // Built files carry a content hash in their names and never change;
+      // the page itself is checked each time so a rebuild is picked up.
+      'cache-control': file.includes(`${sep}assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'x-content-type-options': 'nosniff',
+    })
+    if (req.method === 'HEAD') return res.end()
+    createReadStream(file).on('error', () => res.destroy()).pipe(res)
+  }
+
+  const servers = []
+  return Promise.all(
+    ['127.0.0.1', '::1'].map(
+      (host) =>
+        new Promise((ok) => {
+          const server = http.createServer((req, res) => {
+            handler(req, res).catch(() => {
+              if (!res.headersSent) res.writeHead(500)
+              res.end()
+            })
+          })
+          server.once('error', () => ok(false))
+          server.listen(port, host, () => {
+            servers.push(server)
+            ok(true)
+          })
+        }),
+    ),
+  ).then((bound) => ({
+    ok: bound.some(Boolean),
+    close: () => servers.forEach((s) => s.close()),
+  }))
+}

@@ -3,9 +3,10 @@
  *
  * `npm start` is for working on JARVIS — two servers in a terminal you keep
  * open. This is for using him. JARVIS.exe runs this script with no console; it
- * starts the brain and the face in the background, opens the interface in a
- * window of its own, and when that window is closed it stops everything it
- * started. The window is the app: open means running, closed means stopped.
+ * starts the brain in the background, serves the finished interface itself
+ * (see face.mjs), opens it in a window of its own, and when that window is
+ * closed it stops everything it started. The window is the app: open means
+ * running, closed means stopped.
  *
  * What the servers print goes to %LOCALAPPDATA%\JARVIS\jarvis.log, since
  * there is no terminal to print it in.
@@ -16,14 +17,14 @@ import { cpSync, createWriteStream, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { buildFace, buildIsStale, serveFace } from './face.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 process.chdir(ROOT)
 
-// Outside the project on purpose. The face server watches every file in the
-// project for changes, and the window's browser profile is full of files Edge
-// keeps locked — inside the project, the watcher trips over them and the face
-// falls over seconds after starting.
+// Outside the project on purpose: the browser profile is large, changes
+// constantly, and has no business next to the code (the development server,
+// which watches the project, used to trip over its locked files).
 const HOME = join(process.env.LOCALAPPDATA ?? join(ROOT, '..'), 'JARVIS')
 mkdirSync(HOME, { recursive: true })
 const log = createWriteStream(join(HOME, 'jarvis.log'), { flags: 'w' })
@@ -158,9 +159,28 @@ if (await bothUp()) {
   openWindow()
   setTimeout(() => process.exit(0), 500)
 } else {
-  note('starting the brain and the face')
+  note('starting the brain')
   start('bridge', ['bridge/server.mjs'])
-  start('face', ['node_modules/vite/bin/vite.js', '--port', String(FACE_PORT), '--strictPort'])
+
+  // The face: the finished build, rebuilt first only if the code or the
+  // settings changed since last time. Built while the brain starts up.
+  if (await buildIsStale(ROOT)) {
+    note('the interface changed since it was last built; building it (a few seconds)')
+    if (!(await buildFace(ROOT, log))) {
+      note('the interface did not build; the messages above say why')
+      shutdown(1)
+    }
+  }
+  if (!stopping) {
+    const face = await serveFace(ROOT, FACE_PORT)
+    if (!face.ok) {
+      note(`port ${FACE_PORT} is taken by something else, so the interface cannot be served`)
+      shutdown(1)
+    } else {
+      note('serving the interface')
+      process.once('exit', face.close)
+    }
+  }
 
   const deadline = Date.now() + 60_000
   while (!(await bothUp())) {
