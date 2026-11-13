@@ -76,6 +76,16 @@ for ($i = 0; $i -lt $sizes.Count; $i++) {
 foreach ($image in $images) { $w.Write($image) }
 $w.Close()
 
+# The same reactor for the page itself. A browser app window takes its title-
+# bar and taskbar icon from the page, not from JARVIS.exe, so without these
+# the running window shows a blank square.
+$public = Join-Path $root 'public'
+foreach ($size in 32, 192, 512) {
+  $png = New-Reactor $size
+  $png.Save((Join-Path $public "jarvis-$size.png"), [Drawing.Imaging.ImageFormat]::Png)
+  $png.Dispose()
+}
+
 # -- the program ------------------------------------------------------------
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
