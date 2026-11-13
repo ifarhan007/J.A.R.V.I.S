@@ -29,3 +29,7 @@ public/mediapipe/
 # Phone app: build output, the built APK, and the signing key (*.local)
 android/build/
 JARVIS.apk
+
+# Desktop app: built by app\build.ps1
+JARVIS.exe
+app/jarvis.ico
