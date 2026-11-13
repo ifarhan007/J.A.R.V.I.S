@@ -105,11 +105,17 @@ process.on('SIGTERM', () => shutdown(0))
 
 /* ----------------------------------------------------------------- window */
 
-function edgePath() {
-  const roots = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
-  for (const root of roots) {
-    const candidate = root && join(root, 'Microsoft', 'Edge', 'Application', 'msedge.exe')
-    if (candidate && existsSync(candidate)) return candidate
+/**
+ * Chrome if it is installed, Edge if not. Every Windows machine has Edge, so
+ * the app always finds a window to open; Chrome is the owner's preference.
+ */
+function browserPath() {
+  const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+  for (const app of [['Google', 'Chrome', 'Application', 'chrome.exe'], ['Microsoft', 'Edge', 'Application', 'msedge.exe']]) {
+    for (const root of roots) {
+      const candidate = root && join(root, ...app)
+      if (candidate && existsSync(candidate)) return candidate
+    }
   }
   return null
 }
@@ -119,12 +125,13 @@ function edgePath() {
  * browser profile of its own too, for one reason — a window opened in your
  * everyday Edge is handed to the Edge that is already running, and there is
  * then no way to tell when *this* window was closed. With its own profile the
- * window is its own process, and its exit is the signal to stop.
+ * window is its own process, and its exit is the signal to stop. (The same
+ * holds for Chrome, which is used instead when it is installed.)
  */
 function openWindow() {
-  const edge = edgePath()
+  const edge = browserPath()
   if (!edge) {
-    note('Microsoft Edge was not found; opening the default browser instead')
+    note('neither Chrome nor Edge was found; opening the default browser instead')
     spawn('cmd.exe', ['/c', 'start', '', `${FACE}/?shell=1`], { windowsHide: true, stdio: 'ignore' })
     return null
   }
@@ -132,7 +139,8 @@ function openWindow() {
     edge,
     [
       `--app=${FACE}/?shell=1`,
-      `--user-data-dir=${join(HOME, 'profile')}`,
+      // One profile per browser: Chrome and Edge must not share one.
+      `--user-data-dir=${join(HOME, /chrome\.exe$/i.test(edge) ? 'chrome-profile' : 'profile')}`,
       '--no-first-run',
       '--no-default-browser-check',
       '--start-maximized',
