@@ -44,6 +44,12 @@ export function watchServers(fn: (servers: string[]) => void): void {
   if (usingBridge) bridge.watchServers(fn)
 }
 
+/** Reminders and timers going off. Bridge-only: it is the bridge that keeps
+ *  the clock, so they fire even when no page is open. */
+export function watchReminders(fn: (r: bridge.Reminder) => void): void {
+  if (usingBridge) bridge.watchReminders(fn)
+}
+
 /** HUD panels are pushed mid-turn by the `display` tool, not returned by ask(). */
 export function watchPanels(fn: (panel: Panel) => void): void {
   if (usingBridge) bridge.watchPanels(fn)

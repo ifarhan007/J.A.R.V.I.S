@@ -22,6 +22,7 @@ import {
   watchServers,
   watchPanels,
   watchBlades,
+  watchReminders,
   watchCapture,
   watchUi,
   watchConnection,
@@ -366,6 +367,20 @@ export default function App() {
     watchServers((servers) => store.getState().setConnected(servers))
     watchPanels((panel) => store.getState().pushPanel(panel))
     watchBlades((blade) => store.getState().pushBlade(blade))
+    // A reminder or timer going off. It goes in the conversation, and he says
+    // it — unless he is mid-sentence or listening, when talking over either
+    // would be worse than the notification Windows has already shown.
+    watchReminders((r) => {
+      const st = store.getState()
+      st.pushTurn({ id: newId(), role: 'jarvis', text: r.say })
+      sfx.play('done')
+      if (st.phase === 'dormant' || st.phase === 'waking') {
+        const line = createSpeaker()
+        speaker.current = line
+        line.say(r.say)
+        void line.end()
+      }
+    })
 
     /**
      * JARVIS asking to see something.

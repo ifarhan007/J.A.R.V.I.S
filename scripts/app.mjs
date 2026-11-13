@@ -4,20 +4,21 @@
  * `npm start` is for working on JARVIS — two servers in a terminal you keep
  * open. This is for using him. JARVIS.exe runs this script with no console; it
  * starts the brain in the background, serves the finished interface itself
- * (see face.mjs), opens it in a window of its own, and when that window is
- * closed it stops everything it started. The window is the app: open means
- * running, closed means stopped.
+ * (see face.mjs), and opens it in a window of its own. Run by JARVIS.exe it
+ * answers to the tray icon (see "tray" below): closing the window hides him,
+ * and the tray's Quit stops everything. Run by hand, closing the window stops
+ * everything.
  *
  * What the servers print goes to %LOCALAPPDATA%\JARVIS\jarvis.log, since
  * there is no terminal to print it in.
  */
 
 import { spawn } from 'node:child_process'
-import { cpSync, createWriteStream, existsSync, mkdirSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
-import { buildFace, buildIsStale, serveFace } from './face.mjs'
+import { buildFace, buildIsStale, serveFace, vendorRuntimes } from './face.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 process.chdir(ROOT)
@@ -42,15 +43,9 @@ if (existsSync('.env.local') && typeof process.loadEnvFile === 'function') {
   }
 }
 
-// The same step `npm start` takes: hand tracking's runtime, served from here.
-if (existsSync('node_modules/@mediapipe/tasks-vision/wasm') && !existsSync('public/mediapipe/vision_wasm_internal.wasm')) {
-  try {
-    mkdirSync('public/mediapipe', { recursive: true })
-    cpSync('node_modules/@mediapipe/tasks-vision/wasm', 'public/mediapipe', { recursive: true })
-  } catch (err) {
-    note(`could not copy the hand-tracking runtime: ${err.message}`)
-  }
-}
+// The same step `npm start` takes: the runtimes for hand tracking and for the
+// neural voice, served from here because the page may not load them from a CDN.
+vendorRuntimes((message) => note(message))
 
 async function answers(url) {
   try {
@@ -150,14 +145,72 @@ function openWindow() {
   )
 }
 
+/* ------------------------------------------------------------------- tray */
+
+/**
+ * Run from JARVIS.exe with --tray, this script answers to the tray icon:
+ * it says "ready" when JARVIS is up and "closed" when his window is closed,
+ * and takes "open" and "quit" in return. Closing the window then only hides
+ * him — the tray's Quit is what stops him. Run without --tray (by hand), the
+ * old rule holds: close the window and everything stops.
+ */
+const TRAY = process.argv.includes('--tray')
+const tell = (word) => {
+  if (TRAY) process.stdout.write(`${word}\n`)
+}
+
+/** The window this script opened and is watching, while it is open. */
+let current = null
+
+function showWindow(onClose) {
+  if (current) return
+  const window = openWindow()
+  if (!window) return
+  current = window
+  window.once('exit', () => {
+    if (current === window) current = null
+    note('the window was closed')
+    onClose()
+  })
+  window.once('error', (err) => {
+    if (current === window) current = null
+    note(`the window could not open: ${err.message}`)
+  })
+}
+
+const afterClose = () => (TRAY ? tell('closed') : shutdown(0))
+
+if (TRAY) {
+  let pending = ''
+  process.stdin.setEncoding('utf8')
+  process.stdin.on('data', (chunk) => {
+    pending += chunk
+    let nl
+    while ((nl = pending.indexOf('\n')) >= 0) {
+      const command = pending.slice(0, nl).trim()
+      pending = pending.slice(nl + 1)
+      if (command === 'open') showWindow(afterClose)
+      else if (command === 'quit') shutdown(0)
+    }
+  })
+  // The tray icon has gone — quit, logged off, or killed. Nothing should
+  // outlive it.
+  process.stdin.on('end', () => shutdown(0))
+}
+
 /* ------------------------------------------------------------------- main */
 
 if (await bothUp()) {
-  // Already running — started from a terminal, or a second double-click.
-  // Show the window and leave the servers to whoever started them.
+  // Already running — started from a terminal with `npm start`. Show the
+  // window and leave the servers to whoever started them.
   note('JARVIS is already running; opening a window onto it')
-  openWindow()
-  setTimeout(() => process.exit(0), 500)
+  if (TRAY) {
+    tell('ready')
+    showWindow(afterClose)
+  } else {
+    openWindow()
+    setTimeout(() => process.exit(0), 500)
+  }
 } else {
   note('starting the brain')
   start('bridge', ['bridge/server.mjs'])
@@ -195,18 +248,11 @@ if (await bothUp()) {
 
   if (!stopping) {
     note('ready; opening the window')
-    const window = openWindow()
-    if (window) {
-      window.once('exit', () => {
-        note('the window was closed')
-        shutdown(0)
-      })
-      window.once('error', (err) => {
-        note(`the window could not open: ${err.message}`)
-        shutdown(1)
-      })
-    }
-    // With no Edge there is no window to watch, so the servers stay up until
-    // the computer is shut down or they are stopped by hand.
+    tell('ready')
+    showWindow(afterClose)
+    // With no browser found there is no window to watch, so the servers stay
+    // up until the tray's Quit, or the computer is shut down.
+  } else {
+    tell('failed')
   }
 }

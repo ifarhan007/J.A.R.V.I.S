@@ -12,10 +12,42 @@
  */
 
 import { spawn } from 'node:child_process'
-import { createReadStream } from 'node:fs'
+import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import http from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
+
+/**
+ * Copy the WebAssembly runtimes the page needs into public/, so they are
+ * served from this machine rather than fetched from a CDN the page's security
+ * policy refuses: MediaPipe for hand tracking, and onnxruntime for the Kokoro
+ * voice. Exact bytes from node_modules, so the versions match what is
+ * installed. Out of git (they are large build output) and copied again only
+ * when missing.
+ */
+export function vendorRuntimes(say = () => {}) {
+  if (existsSync('node_modules/@mediapipe/tasks-vision/wasm') && !existsSync('public/mediapipe/vision_wasm_internal.wasm')) {
+    try {
+      mkdirSync('public/mediapipe', { recursive: true })
+      cpSync('node_modules/@mediapipe/tasks-vision/wasm', 'public/mediapipe', { recursive: true })
+      say('copied the hand-tracking runtime into public/mediapipe')
+    } catch (err) {
+      say(`could not copy the hand-tracking runtime: ${err.message}`)
+    }
+  }
+  const ort = 'node_modules/onnxruntime-web/dist'
+  if (existsSync(`${ort}/ort-wasm-simd-threaded.jsep.wasm`) && !existsSync('public/ort/ort-wasm-simd-threaded.jsep.wasm')) {
+    try {
+      mkdirSync('public/ort', { recursive: true })
+      for (const file of ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) {
+        copyFileSync(`${ort}/${file}`, `public/ort/${file}`)
+      }
+      say('copied the voice runtime into public/ort')
+    } catch (err) {
+      say(`could not copy the voice runtime: ${err.message}`)
+    }
+  }
+}
 
 /** The newest modification time under a path, files and folders alike. */
 async function newest(path) {

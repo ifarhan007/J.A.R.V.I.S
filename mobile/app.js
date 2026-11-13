@@ -306,6 +306,13 @@ function connect() {
       return setLink(true)
     }
     if (msg.type === 'blade' && msg.blade) return showBlade(msg.blade)
+    if (msg.type === 'remind' && typeof msg.say === 'string') {
+      // A reminder or timer from the PC: shown, and said unless he is mid-answer.
+      addTurn('him', msg.say)
+      toast(msg.say)
+      if (!current) speak(msg.say)
+      return
+    }
     if (!current || (msg.ask && msg.ask !== current.id)) return
 
     if (msg.type === 'text') {

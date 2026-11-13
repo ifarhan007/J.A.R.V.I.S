@@ -291,7 +291,7 @@ function pickVoice(): SpeechSynthesisVoice | null {
  *  quietly replaced. */
 export function currentVoiceName(): string {
   if (USE_ELEVENLABS || caps().tts) return 'ElevenLabs'
-  if (TTS_ENGINE === 'kokoro' && !kokoro.isUnavailable()) {
+  if (TTS_ENGINE === 'kokoro' && kokoro.isReady()) {
     return KOKORO_VOICE.replace(/^bm_/, '')
   }
   return pickVoice()?.name ?? 'default'
@@ -433,7 +433,12 @@ export function createSpeaker(): Speaker {
       diag.engine = 'elevenlabs'
       return fetchCloudAudio(text).catch(() => null)
     }
-    if (TTS_ENGINE === 'kokoro' && !kokoro.isUnavailable()) {
+    // Only once the model is actually loaded. Asking before then made the
+    // sentence wait for the whole download — a minute of silence on a first
+    // run — when the system voice could have said it straight away. The load
+    // itself was started at boot; the next sentence after it finishes is
+    // George's.
+    if (TTS_ENGINE === 'kokoro' && kokoro.isReady()) {
       diag.engine = 'kokoro'
       return kokoro.speak(text).catch(() => null)
     }

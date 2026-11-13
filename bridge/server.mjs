@@ -24,6 +24,8 @@ import { visionServer } from './vision.mjs'
 import { systemSnapshot } from './system.mjs'
 import { ADMIN, PC_CONTROL, appIcon, appMenu, pcAction, pcServer } from './pc.mjs'
 import { DESKTOP, desktopServer } from './desktop.mjs'
+import { memoryPrompt, memoryServer } from './memory.mjs'
+import { localStamp, remindersServer, startReminders } from './reminders.mjs'
 import {
   REMOTE,
   ensureServe,
@@ -189,7 +191,7 @@ const DISABLED = new Set(
  * The orchestrator model. Override with JARVIS_MODEL to trade quality for pace
  * — claude-sonnet-5 is noticeably snappier on camera if Opus feels slow.
  */
-const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5'
+const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5-5'
 
 /**
  * How hard the model thinks before answering.
@@ -669,9 +671,25 @@ const PROMPT_DESKTOP = `Working inside applications:
 
 `
 
+const PROMPT_TIME = `Time, reminders and timers:
+- Each message from them begins with [Now: …], the local date and time on
+  their computer. Use it whenever time matters. Never read it out or mention it.
+- \`set_reminder\` for "remind me…" — pass in_minutes for "in twenty minutes",
+  or at as "YYYY-MM-DD HH:MM" (24-hour, local) worked out from [Now]. For a time
+  with no day, the next time it comes round. If the time is unclear ("later",
+  "this evening"), ask once for a time.
+- \`set_timer\` for "set a timer for…". \`list_reminders\` and \`cancel_reminder\`
+  for what is set.
+- They go off with a Windows notification and are said aloud on any open
+  screen, even if this window is closed. Confirm in a few words with the time:
+  "Reminder set for five o'clock."
+
+`
+
 const SYSTEM_PROMPT = [
   process.env.JARVIS_PERSONA === 'warm' ? PROMPT_WARM : PROMPT_CORE,
   PROMPT_DETAILED,
+  PROMPT_TIME,
   DESKTOP ? PROMPT_DESKTOP : '',
   PC_CONTROL ? PROMPT_PC : '',
   ALLOW_WRITES ? PROMPT_OPERATOR : '',
@@ -1383,6 +1401,13 @@ console.log(
 if (PC_CONTROL) void appMenu().catch(() => {})
 // The phone gateway, on its own port. Off unless JARVIS_REMOTE=1.
 if (REMOTE) startRemote({ bridgePort: PORT })
+
+/** Every connected screen — the dashboard, each phone — for reminders. */
+const screens = new Set()
+startReminders((msg) => {
+  for (const send of screens) send(msg)
+  return screens.size
+})
 console.log(
   `[jarvis] MCP servers from config: ${Object.keys(MCP_SERVERS).join(', ') || 'none'}` +
     (ACCOUNT_CONNECTORS ? ' · account connectors ON' : ' · account connectors off'),
@@ -1622,12 +1647,18 @@ wss.on('connection', (socket) => {
         // Mouse and keyboard in any application. Absent unless
         // JARVIS_DESKTOP=1. See desktop.mjs for what it refuses to touch.
         ...(DESKTOP ? { jarvis_desktop: desktopServer() } : {}),
+        // Notes about the user kept between sessions. See memory.mjs.
+        jarvis_memory: memoryServer(),
+        // Reminders and timers, watched by the bridge. See reminders.mjs.
+        jarvis_reminders: remindersServer(),
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk
       // of input tokens on every turn. Replacing it makes the persona stick,
       // keeps answers short enough to speak, and cuts cost per turn.
-      systemPrompt: SYSTEM_PROMPT,
+      // The fixed instructions, then what he remembers — rebuilt for each
+      // session so a memory kept in the last one is there in this one.
+      systemPrompt: SYSTEM_PROMPT + memoryPrompt(),
       // Run from JARVIS's own workspace rather than the home directory. MCP
       // discovery does not depend on it — settingSources is empty and the
       // servers are passed in explicitly above — and file tools resolve
@@ -1864,7 +1895,12 @@ wss.on('connection', (socket) => {
       // A typed question is marked here. Any copy of the marker already in
       // the text is removed first, so only the page's own flag can set it.
       const said = msg.text.split(TYPED_MARK).join('')
-      const text = msg.typed === true ? `${TYPED_MARK} ${said}` : said
+      // Every message carries the local time, so "remind me at five" and
+      // "what's today's date" are answered against the real clock rather
+      // than a guess. Added here, after the marker check, so the typed marker
+      // still comes first.
+      const stamped = `[Now: ${localStamp()}] ${said}`
+      const text = msg.typed === true ? `${TYPED_MARK} ${stamped}` : stamped
       const id = typeof msg.id === 'string' ? msg.id : null
       void settling.then(() => {
         answering = id
@@ -1904,8 +1940,12 @@ wss.on('connection', (socket) => {
     }
   })
 
+  // Reminders that go off are sent to every connected screen.
+  screens.add(send)
+
   socket.on('close', () => {
     console.log('[jarvis] client disconnected')
+    screens.delete(send)
     closed = true
     deliver?.(null)
     session.close?.()

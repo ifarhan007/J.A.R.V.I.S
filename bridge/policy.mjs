@@ -163,6 +163,13 @@ export function decideTool(name, allowWrites = false) {
     // JARVIS_DESKTOP=1, and it guards itself: see desktop.mjs.
     if (server === 'jarvis_desktop') return true
 
+    // Long-term notes about the user, in one file in the project. It writes
+    // only that file, and only short text. See memory.mjs.
+    if (server === 'jarvis_memory') return true
+
+    // Reminders and timers: a list in one file, and a notification later.
+    if (server === 'jarvis_reminders') return true
+
     const tool = mcpToolOf(name)
     if (EFFECTFUL_VERB.test(tool) && !VETO_EXEMPT.has(`${server}__${tool}`)) {
       return allowWrites

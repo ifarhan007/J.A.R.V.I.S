@@ -33,3 +33,4 @@ JARVIS.apk
 # Desktop app: built by app\build.ps1
 JARVIS.exe
 app/jarvis.ico
+public/ort/

@@ -279,7 +279,7 @@ function TopBar({ brand }: { brand: boolean }) {
 
       <div className="dt-left">
         <div className="dt-org">
-          <span>{profile.org}</span>
+          <span>{profile.org || profile.user || 'J.A.R.V.I.S.'}</span>
           <span className="db-slashes" aria-hidden="true">
             <i />
             <i />

@@ -10,9 +10,9 @@
  * no API key, nothing leaves the machine — but it sounds like a person. It
  * carries four British male voices, which is what this project actually wants.
  *
- * The cost is a one-time ~86MB model download, cached by the browser
- * afterwards. It's fetched during the boot sequence so the first "Hey Jarvis"
- * isn't waiting on it, and anything that goes wrong falls back to Daniel.
+ * The cost is a one-time ~330MB model download, cached by the browser
+ * afterwards. It's fetched during the boot sequence, he speaks with the system
+ * voice until it is ready, and anything that goes wrong falls back to that.
  */
 
 import { KOKORO_VOICE } from '../config'
@@ -75,15 +75,35 @@ export async function load(): Promise<Kokoro | null> {
   if (loading) return loading
 
   loading = (async () => {
+    // Without the graphics card the voice runs on the processor, and measured
+    // on a Ryzen 3 that is six times slower than speech — ten seconds to say
+    // "Yes, sir?". No voice is better than that one; keep the system voice.
+    if (!('gpu' in navigator)) {
+      lastError = 'this browser has no WebGPU, so the neural voice would be too slow'
+      failed = true
+      loading = null
+      return null
+    }
     try {
-      const { KokoroTTS } = await import('kokoro-js')
+      const { KokoroTTS, env } = await import('kokoro-js')
+      // The speech engine's own runtime, served from here. Left alone it is
+      // fetched from a CDN, which this page's security policy blocks — so the
+      // voice never loaded at all. The launchers copy the matching files out
+      // of node_modules into public/ort.
+      // In development the dev server will not let code import from public/,
+      // so there it is taken straight from the installed package instead.
+      ;(env as { wasmPaths?: string }).wasmPaths = import.meta.env.DEV
+        ? '/node_modules/onnxruntime-web/dist/'
+        : '/ort/'
       const tts = await KokoroTTS.from_pretrained(
         'onnx-community/Kokoro-82M-v1.0-ONNX',
         {
-          // q8 is about 86MB against fp32's 330MB, and the difference is
-          // inaudible through laptop speakers. WebGPU keeps generation ahead
-          // of playback; without it this would be too slow to converse with.
-          dtype: 'q8',
+          // fp32, not q8. The 8-bit model is a quarter of the download, but
+          // WebGPU cannot run its quantised layers and hands them back to the
+          // processor. Measured on a Ryzen 3 3200G: q8 took 29 s for 5 s of
+          // speech, fp32 on the graphics card 5.1 s — roughly real time, which
+          // is what a conversation needs. 330 MB, downloaded once and cached.
+          dtype: 'fp32',
           device: 'webgpu',
           // The callback is a union across several event shapes; only the
           // download-progress one carries a percentage.

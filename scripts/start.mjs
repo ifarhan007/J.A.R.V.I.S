@@ -13,6 +13,7 @@
 import { spawn } from 'node:child_process'
 import process from 'node:process'
 import { cpSync, existsSync, mkdirSync } from 'node:fs'
+import { vendorRuntimes } from './face.mjs'
 
 /**
  * Put MediaPipe's WebAssembly where the page can actually load it.
@@ -136,6 +137,8 @@ if (port) {
 }
 
 vendorWasm()
+// The neural voice's runtime too, for the same reason. See face.mjs.
+vendorRuntimes((m) => console.log(`  ${m}.`))
 
 console.log('\nJ.A.R.V.I.S. starting — the brain and the face.\n')
 run('bridge', 'node', ['bridge/server.mjs'], '36', bridgeEnv)

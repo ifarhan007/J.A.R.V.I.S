@@ -34,6 +34,8 @@ type Frame = {
   ask?: string
   reason?: string
   command?: string
+  say?: string
+  kind?: string
   mode?: string
   seconds?: number
   when?: string
@@ -48,6 +50,13 @@ type Frame = {
 let nextTyped = false
 export function markTyped() {
   nextTyped = true
+}
+
+/** A reminder or timer going off, announced by the bridge. */
+export type Reminder = { text: string; say: string; kind: 'reminder' | 'timer' }
+let onRemind: ((r: Reminder) => void) | null = null
+export function watchReminders(fn: (r: Reminder) => void) {
+  onRemind = fn
 }
 
 /** Every question gets an id so its answer can be told from anyone else's. */
@@ -227,6 +236,8 @@ function dispatch(ws: WebSocket) {
           }
         },
       )
+    } else if (msg.type === 'remind' && typeof msg.say === 'string') {
+      onRemind?.({ text: String(msg.text ?? ''), say: msg.say, kind: msg.kind === 'timer' ? 'timer' : 'reminder' })
     } else if (msg.type === 'apps') {
       useStore.getState().setAppsOpen(true)
     } else if (msg.type === 'ui' && msg.op) {

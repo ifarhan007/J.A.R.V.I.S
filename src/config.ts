@@ -164,7 +164,9 @@ export const VOICE_STYLE: 'butler' | 'warm' = choice(
 export const profile = {
   user: str(import.meta.env.VITE_JARVIS_USER) ?? '',
   location: str(import.meta.env.VITE_JARVIS_LOCATION) ?? '',
-  org: str(import.meta.env.VITE_JARVIS_ORG) ?? 'Stark Industries',
+  // The tag in the top-left of the title bar. Empty unless set, and the title
+  // bar then shows the user's name there instead.
+  org: str(import.meta.env.VITE_JARVIS_ORG) ?? '',
   /** Where the dashboard's BROWSER button opens a new tab. */
   browserUrl: str(import.meta.env.VITE_JARVIS_BROWSER_URL) ?? 'https://www.google.com',
 }
