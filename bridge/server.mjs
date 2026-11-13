@@ -24,6 +24,7 @@ import { visionServer } from './vision.mjs'
 import { systemSnapshot } from './system.mjs'
 import { ADMIN, PC_CONTROL, appIcon, appMenu, pcAction, pcServer } from './pc.mjs'
 import { DESKTOP, desktopServer } from './desktop.mjs'
+import { geminiQuery } from './gemini.mjs'
 import { memoryPrompt, memoryServer } from './memory.mjs'
 import { localStamp, remindersServer, startReminders } from './reminders.mjs'
 import {
@@ -192,6 +193,14 @@ const DISABLED = new Set(
  * — claude-sonnet-5 is noticeably snappier on camera if Opus feels slow.
  */
 const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5-5'
+
+/**
+ * Which engine thinks: 'claude' (paid — your Claude Code subscription, the
+ * default) or 'gemini' (free — your own free Google Gemini key, in
+ * GEMINI_API_KEY). Set JARVIS_ENGINE in .env.local. See gemini.mjs.
+ */
+const ENGINE = process.env.JARVIS_ENGINE === 'gemini' ? 'gemini' : 'claude'
+const GEMINI_MODEL = process.env.JARVIS_GEMINI_MODEL || 'gemini-3.8-flash'
 
 /**
  * How hard the model thinks before answering.
@@ -1390,7 +1399,11 @@ if (!LOOPBACK) {
 console.log(
   `[jarvis] speech ${elevenKey() ? 'via ElevenLabs (key from MCP config)' : 'using browser fallback voice'}`,
 )
-console.log(`[jarvis] model ${MODEL} · effort ${EFFORT}`)
+console.log(
+  ENGINE === 'gemini'
+    ? `[jarvis] free plan: Google ${GEMINI_MODEL}${process.env.GEMINI_API_KEY ? '' : ' — NO GEMINI_API_KEY SET'}`
+    : `[jarvis] model ${MODEL} · effort ${EFFORT}`,
+)
 console.log(
   `[jarvis] PC control ${PC_CONTROL ? 'ON — apps, windows, folders, settings, volume, power' : 'off — set JARVIS_PC_CONTROL=1 to allow it'}` +
     (ADMIN ? ' · administrator commands ON, each one approved on screen' : '') +
@@ -1610,9 +1623,7 @@ wss.on('connection', (socket) => {
     if (!failed) sendTurn({ type: 'tool', name })
   }
 
-  const session = query({
-    prompt: userMessages(),
-    options: {
+  const sessionOptions = {
       // Everything Claude Code has configured, plus the HUD as an in-process
       // server. The HUD's handler closes over this socket, so a `display` call
       // lands on screen directly — which is also why this object is built per
@@ -1736,8 +1747,22 @@ wss.on('connection', (socket) => {
                 ' unavailable until they enable write access on the machine.',
             }
       },
-    },
-  })
+  }
+
+  // Free: Google Gemini with your own free key. Paid: your Claude Code
+  // subscription. Both produce the same stream of messages, so everything
+  // below is shared. See gemini.mjs.
+  const session =
+    ENGINE === 'gemini'
+      ? geminiQuery({
+          prompt: userMessages(),
+          options: sessionOptions,
+          apiKey: process.env.GEMINI_API_KEY ?? '',
+          model: GEMINI_MODEL,
+          allowWrites: ALLOW_WRITES,
+          roots: TOOL_ROOTS,
+        })
+      : query({ prompt: userMessages(), options: sessionOptions })
 
   // Pump the session's output stream to the browser for as long as it lives.
   ;(async () => {
@@ -1829,7 +1854,8 @@ wss.on('connection', (socket) => {
               )
               sendTurn({
                 type: 'error',
-                message: RESULT_FAILURES[msg.subtype] ?? RESULT_FAILURES.default,
+                // The Gemini engine says in its own words what went wrong.
+                message: msg.message ?? RESULT_FAILURES[msg.subtype] ?? RESULT_FAILURES.default,
               })
             }
             cancelledAsk = null
