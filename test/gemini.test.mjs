@@ -128,6 +128,20 @@ test('a used-up free allowance is said in plain words, not as an error code', as
   assert.match(result.message, /JARVIS_ENGINE to claude/)
 })
 
+test('when the chosen model is swamped, the quick fallback model answers instead', async () => {
+  requests.length = 0
+  script = [
+    { status: 503, error: 'This model is currently experiencing high demand.' },
+    { status: 503, error: 'This model is currently experiencing high demand.' },
+    { status: 200, chunks: [{ candidates: [{ content: { role: 'model', parts: [{ text: 'Tokyo.' }] }, finishReason: 'STOP' }] }] },
+  ]
+  const out = await ask('Capital of Japan?')
+  assert.equal(out.at(-1).subtype, 'success')
+  assert.equal(out.at(-1).result, 'Tokyo.')
+  assert.match(requests[0].url, /gemini-test/)
+  assert.match(requests[2].url, /gemini-3\.5-flash-lite/)
+})
+
 test('a bad key, and other failures, each get their own explanation', () => {
   assert.match(explainFailure(400, 'API key not valid. Please pass a valid API key.'), /Gemini API key was not accepted/)
   assert.match(explainFailure(503, 'overloaded'), /busy/)

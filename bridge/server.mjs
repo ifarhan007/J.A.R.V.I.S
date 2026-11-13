@@ -200,7 +200,7 @@ const MODEL = process.env.JARVIS_MODEL ?? 'claude-opus-5-5'
  * GEMINI_API_KEY). Set JARVIS_ENGINE in .env.local. See gemini.mjs.
  */
 const ENGINE = process.env.JARVIS_ENGINE === 'gemini' ? 'gemini' : 'claude'
-const GEMINI_MODEL = process.env.JARVIS_GEMINI_MODEL || 'gemini-3.8-flash'
+const GEMINI_MODEL = process.env.JARVIS_GEMINI_MODEL || 'gemini-3.5-flash-lite'
 
 /**
  * How hard the model thinks before answering.

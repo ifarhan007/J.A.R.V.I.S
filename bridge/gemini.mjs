@@ -152,8 +152,74 @@ function trim(contents, keep = 60) {
   }
 }
 
-/** One streamed request. Yields text deltas; returns { parts, error }. */
-async function* streamOnce({ apiKey, model, body, signal }) {
+/**
+ * The free model that stays quick when the bigger ones are swamped. Measured
+ * on the free tier: Gemini 3.8 Flash took three minutes for a one-line answer
+ * and then refused with "high demand"; 3.5 Flash-Lite answered in about a
+ * second.
+ */
+export const FALLBACK_MODEL = 'gemini-3.5-flash-lite'
+
+/** How long to wait for a model to start answering before trying the fallback. */
+const FIRST_BYTE_MS = 25_000
+
+/**
+ * A request for a different model than the one that wrote the history.
+ * Thought signatures belong to the model that made them; Gemini documents this
+ * placeholder for history it should accept without checking them.
+ */
+function forAnotherModel(body) {
+  return {
+    ...body,
+    contents: body.contents.map((c) => ({
+      ...c,
+      parts: c.parts.map((p) => (p.thoughtSignature ? { ...p, thoughtSignature: 'skip_thought_signature_validator' } : p)),
+    })),
+  }
+}
+
+/**
+ * One streamed request, with a way out when Google is swamped: if the chosen
+ * model is busy, or has not started answering in 25 seconds, the quick
+ * fallback model answers instead. Yields text deltas; returns the parts.
+ */
+async function* streamOnce({ apiKey, model, body, signal, state }) {
+  const first = state.fallbackUntil > Date.now() ? FALLBACK_MODEL : model
+  const models = first === FALLBACK_MODEL ? [FALLBACK_MODEL] : [first, FALLBACK_MODEL]
+  for (const [i, m] of models.entries()) {
+    const out = yield* streamModel({ apiKey, model: m, body: i === 0 ? body : forAnotherModel(body), signal })
+    if (out.busy && i < models.length - 1) {
+      console.warn(`[jarvis] ${m} is busy (${out.busy}); answering with ${FALLBACK_MODEL}`)
+      // Stay on the quick model for a while rather than paying the wait again.
+      state.fallbackUntil = Date.now() + 10 * 60_000
+      continue
+    }
+    if (out.busy) return { error: explainFailure(503, out.busy) }
+    return out
+  }
+  return { error: explainFailure(503) }
+}
+
+/** One streamed request to one model. Returns { parts } | { error } | { busy } | { aborted }. */
+async function* streamModel({ apiKey, model, body, signal }) {
+  // Its own controller: the turn's (an interrupt) and the first-byte timer.
+  const controller = new AbortController()
+  const stop = () => controller.abort()
+  signal.addEventListener('abort', stop, { once: true })
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, FIRST_BYTE_MS)
+  try {
+    return yield* streamModelInner({ apiKey, model, body, signal: controller.signal, outer: signal, timer, timedOut: () => timedOut })
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', stop)
+  }
+}
+
+async function* streamModelInner({ apiKey, model, body, signal, outer, timer, timedOut }) {
   let res
   for (let attempt = 0; ; attempt++) {
     try {
@@ -164,15 +230,25 @@ async function* streamOnce({ apiKey, model, body, signal }) {
         signal,
       })
     } catch (err) {
-      if (signal.aborted) return { aborted: true }
+      if (outer.aborted) return { aborted: true }
+      if (timedOut()) return { busy: 'no answer within 25 seconds' }
       return { error: explainFailure(0, err?.message) }
     }
-    // One retry for a hiccup on Google's side; never for anything else.
+    // One quick retry for a hiccup; after that, busy means "try the fallback".
     if (res.status >= 500 && attempt === 0) {
       await new Promise((r) => setTimeout(r, 1500))
       continue
     }
     break
+  }
+  if (res.status === 503 || res.status >= 500) {
+    let message = ''
+    try {
+      message = (await res.json())?.error?.message ?? ''
+    } catch {
+      /* no body */
+    }
+    return { busy: message || `HTTP ${res.status}` }
   }
   if (!res.ok) {
     let message = ''
@@ -192,6 +268,8 @@ async function* streamOnce({ apiKey, model, body, signal }) {
   let buffer = ''
   try {
     for await (const chunk of res.body) {
+      // It has started answering: no more first-byte deadline.
+      clearTimeout(timer)
       buffer += decoder.decode(chunk, { stream: true })
       let nl
       while ((nl = buffer.indexOf('\n')) >= 0) {
@@ -214,7 +292,8 @@ async function* streamOnce({ apiKey, model, body, signal }) {
       }
     }
   } catch (err) {
-    if (signal.aborted) return { aborted: true }
+    if (outer.aborted) return { aborted: true }
+    if (timedOut() && !parts.length) return { busy: 'no answer within 25 seconds' }
     return { error: explainFailure(0, err?.message) }
   }
   if (!parts.length) {
@@ -239,6 +318,8 @@ export function geminiQuery({ prompt, options, apiKey, model, allowWrites, roots
   let controller = null
   let closed = false
   let seq = 0
+  /** Until when to skip a busy chosen model and use the quick fallback. */
+  const state = { fallbackUntil: 0 }
 
   const ctx = { allowWrites, cwd, roots }
 
@@ -258,7 +339,7 @@ export function geminiQuery({ prompt, options, apiKey, model, allowWrites, roots
         contents,
         ...(decls.length ? { tools: [{ functionDeclarations: decls }] } : {}),
       }
-      const stream = streamOnce({ apiKey, model, body, signal })
+      const stream = streamOnce({ apiKey, model, body, signal, state })
       let out
       for (;;) {
         const next = await stream.next()
@@ -347,8 +428,14 @@ export function geminiQuery({ prompt, options, apiKey, model, allowWrites, roots
 
 /** Check a Gemini key, for the setup screen. */
 export async function checkGeminiKey(key) {
-  if (!/^[\w-]{30,60}$/.test(String(key ?? ''))) {
-    return { ok: false, message: 'That does not look like a Gemini API key. Copy it again from Google AI Studio.' }
+  // Google issues more than one kind of key and does not publish their shape,
+  // so this only stops what is clearly not a key (a sentence, a link, a few
+  // characters) and lets Google judge the rest.
+  if (!/^[\w.~+/=-]{20,400}$/.test(String(key ?? ''))) {
+    return {
+      ok: false,
+      message: 'That does not look like an API key. Copy it again from Google AI Studio, with no spaces or quotes.',
+    }
   }
   try {
     const res = await fetch(`${api()}/models?pageSize=1`, {
@@ -362,7 +449,19 @@ export async function checkGeminiKey(key) {
     } catch {
       /* none */
     }
-    return { ok: false, message: explainFailure(res.status === 400 ? 401 : res.status, message || 'api key') }
+    console.warn(`[jarvis] gemini key check: ${res.status} ${message}`)
+    if (/verif/i.test(message)) {
+      return {
+        ok: false,
+        message:
+          "Google says this key's project needs verification before the free tier works. " +
+          'Open aistudio.google.com, follow its verification prompt (or create a new key there), then try again.',
+      }
+    }
+    if (res.status === 400 || res.status === 401) {
+      return { ok: false, message: `Google did not accept that key${message ? `: "${message.slice(0, 160)}"` : '.'}` }
+    }
+    return { ok: false, message: `${explainFailure(res.status, message)}${message ? ` (Google said: "${message.slice(0, 160)}")` : ''}` }
   } catch {
     return { ok: false, message: 'Could not reach Google to check the key. Is this PC online?' }
   }
