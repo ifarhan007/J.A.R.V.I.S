@@ -184,12 +184,29 @@ function forAnotherModel(body) {
  * fallback model answers instead. Yields text deltas; returns the parts.
  */
 async function* streamOnce({ apiKey, model, body, signal, state }) {
-  const first = state.fallbackUntil > Date.now() ? FALLBACK_MODEL : model
-  const models = first === FALLBACK_MODEL ? [FALLBACK_MODEL] : [first, FALLBACK_MODEL]
-  for (const [i, m] of models.entries()) {
-    const out = yield* streamModel({ apiKey, model: m, body: i === 0 ? body : forAnotherModel(body), signal })
-    if (out.busy && i < models.length - 1) {
-      console.warn(`[jarvis] ${m} is busy (${out.busy}); answering with ${FALLBACK_MODEL}`)
+  const chosen = REPLACED.get(model) ?? model
+  const quick = REPLACED.get(FALLBACK_MODEL) ?? FALLBACK_MODEL
+  const first = state.fallbackUntil > Date.now() ? quick : chosen
+  const queue = first === quick ? [quick] : [first, quick]
+  const tried = []
+  for (let n = 0; queue.length && n < 4; n++) {
+    const m = queue.shift()
+    const out = yield* streamModel({ apiKey, model: m, body: tried.length ? forAnotherModel(body) : body, signal })
+    tried.push(m)
+    if (out.gone) {
+      // Google retires models. Rather than leave a friend's JARVIS broken
+      // until someone changes a setting, find the newest quick model this key
+      // can use and carry on with that.
+      const next = await findWorkingModel(apiKey, tried)
+      if (!next) return { error: explainFailure(404, out.gone) }
+      console.warn(`[jarvis] ${m} is no longer available (${out.gone}); using ${next} from now on`)
+      REPLACED.set(m, next)
+      if (m === model) REPLACED.set(model, next)
+      queue.splice(0, queue.length, ...[next, ...queue.filter((q) => q !== next)])
+      continue
+    }
+    if (out.busy && queue.length) {
+      console.warn(`[jarvis] ${m} is busy (${out.busy}); answering with ${queue[0]}`)
       // Stay on the quick model for a while rather than paying the wait again.
       state.fallbackUntil = Date.now() + 10 * 60_000
       continue
@@ -198,6 +215,35 @@ async function* streamOnce({ apiKey, model, body, signal, state }) {
     return out
   }
   return { error: explainFailure(503) }
+}
+
+/** Models found retired while running, and what answers in their place. */
+const REPLACED = new Map()
+
+const versionOf = (name) => Number.parseFloat(name.replace(/^gemini-/, '')) || 0
+
+/**
+ * The newest stable quick model this key can use: a Flash-Lite if there is
+ * one, else a Flash. Preview and dated builds are left out, since those are
+ * the ones Google withdraws first. Null when none can be found.
+ */
+export async function findWorkingModel(apiKey, exclude = []) {
+  try {
+    const res = await fetch(`${api()}/models?pageSize=1000`, {
+      headers: { 'x-goog-api-key': apiKey },
+      signal: AbortSignal.timeout(15000),
+    })
+    if (!res.ok) return null
+    const { models = [] } = await res.json()
+    const names = models
+      .filter((m) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
+      .map((m) => String(m.name ?? '').replace(/^models\//, ''))
+      .filter((n) => n && !exclude.includes(n))
+    const best = (pattern) => names.filter((n) => pattern.test(n)).sort((a, b) => versionOf(b) - versionOf(a))[0]
+    return best(/^gemini-\d+(\.\d+)?-flash-lite$/) ?? best(/^gemini-\d+(\.\d+)?-flash$/) ?? null
+  } catch {
+    return null
+  }
 }
 
 /** One streamed request to one model. Returns { parts } | { error } | { busy } | { aborted }. */
@@ -258,6 +304,10 @@ async function* streamModelInner({ apiKey, model, body, signal, outer, timer, ti
       /* no body */
     }
     console.warn(`[jarvis] gemini ${res.status}: ${message}`)
+    // A retired or renamed model: 404, or a 400 that says the model is gone.
+    if (res.status === 404 || (res.status === 400 && /model.*(not found|not supported|deprecated|retired|no longer)/i.test(message))) {
+      return { gone: message || `HTTP ${res.status}` }
+    }
     return { error: explainFailure(res.status, message) }
   }
 
