@@ -62,18 +62,22 @@ function makePicker(lines: string[]) {
       ? lines.map((l) => l.replace(/,? sir(?=[.?!]|$)/i, '').replace(/^As you wish\./, 'Of course.'))
       : lines
   let last = -1
-  return () => {
+  const pick = () => {
     if (pool.length < 2) return pool[0] ?? ''
     let i = last
     while (i === last) i = Math.floor(Math.random() * pool.length)
     last = i
     return pool[i]
   }
+  return Object.assign(pick, { lines: pool })
 }
 
 export const working = makePicker(WORKING)
 export const acknowledge = makePicker(ACKNOWLEDGE)
 export const attention = makePicker(ATTENTION)
+
+/** Every stock line, answering-to-his-name first: what the voice keeps ready. */
+export const stockLines = () => [...attention.lines, ...working.lines]
 
 /**
  * Naming the task is warmer than a generic acknowledgement and shows the
@@ -102,6 +106,8 @@ type Rule = {
 const FOOTAGE = ['Assembling the footage.', 'Rendering the sequence.']
 
 const BY_TOOL: Rule[] = [
+  { tool: /^weather$/, lines: ['Checking the forecast.', 'Consulting the weather.'] },
+  { server: /^jarvis_pc$/, tool: /^media$/, lines: ['One moment.', 'Seeing to it, sir.'] },
   // Video sits above image because higgsfield and palmier both do either, so
   // the verb in the tool name is the only thing separating them — a rule on the
   // server alone would send every generate_video to "Rendering."

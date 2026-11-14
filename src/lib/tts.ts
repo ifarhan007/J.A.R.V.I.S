@@ -47,12 +47,19 @@ type Speaker = {
 // ---------------------------------------------------------------------------
 
 let speaking = ''
-let recent = ''
-let recentUntil = 0
+/** Sentences already said, each remembered until its echo can no longer land. */
+let recent: { text: string; until: number }[] = []
 
-/** Recognition lags the speakers by a few hundred milliseconds, so a sentence
- *  keeps arriving at the microphone well after it has finished playing. */
-const ECHO_TAIL_MS = 1800
+/**
+ * How long a finished sentence still counts as "him" to the echo filter.
+ *
+ * Recognition lags the speakers, and the browser's recogniser — the one this
+ * machine uses — can deliver a whole sentence of his as one late transcript,
+ * several seconds after it was spoken. At 1.8 s that transcript often arrived
+ * after the sentence had been forgotten, matched nothing, and counted as the
+ * user talking over him: he cut himself off mid-answer, which is the stutter.
+ */
+const ECHO_TAIL_MS = 4000
 
 /**
  * Why you cannot hear him.
@@ -88,6 +95,8 @@ export const diag = {
   rescued: 0,
   voice: '',
   lastText: '',
+  /** The last few start-of-speech holds, and the voice's learned speed then. */
+  holds: [] as { ms: number; queued: number; ratio: number }[],
 }
 
 if (typeof window !== 'undefined') {
@@ -112,15 +121,17 @@ export function speakingSince(): number {
   return speaking ? speakingAt : 0
 }
 
-function setSpeaking(text: string) {
+/** `at` is when sound starts (or will), which may be a moment from now. */
+function setSpeaking(text: string, at = Date.now()) {
   if (text) {
+    if (speaking && speaking !== text) setSpeaking('')
     speaking = text
-    speakingAt = Date.now()
+    speakingAt = at
     return
   }
   if (speaking) {
-    recent = speaking
-    recentUntil = Date.now() + ECHO_TAIL_MS
+    const now = Date.now()
+    recent = [...recent.filter((r) => r.until > now), { text: speaking, until: now + ECHO_TAIL_MS }].slice(-4)
   }
   speaking = ''
 }
@@ -135,7 +146,8 @@ function setSpeaking(text: string) {
  * one lands. See `isEcho` in voice.ts.
  */
 export function speakingNow(): string {
-  const tail = Date.now() < recentUntil ? recent : ''
+  const now = Date.now()
+  const tail = recent.filter((r) => r.until > now).map((r) => r.text).join(' ')
   return `${speaking} ${tail}`.trim()
 }
 
@@ -343,6 +355,18 @@ function outputContext(): AudioContext | null {
   }
 }
 
+/**
+ * Create the speech output while a click or key press is being handled.
+ *
+ * Generated speech now plays through this context rather than an <audio>
+ * element, and a context first made outside a user gesture can start
+ * suspended — silent until something resumes it. Making it during power-on
+ * avoids that.
+ */
+export function unlockSpeech(): void {
+  outputContext()
+}
+
 // ---------------------------------------------------------------------------
 
 /**
@@ -377,8 +401,122 @@ function shape(text: string): string {
 
 type Item = {
   text: string
-  /** Generation starts one sentence ahead, not all at once. */
-  audio?: Promise<string | null> | null
+  /** The pause that follows this chunk: longer after a full stop than a comma. */
+  pause: number
+  /** Its audio, generation started the moment it was queued. null = system voice. */
+  audio: Promise<AudioBuffer | null> | null
+  /** Set once the audio exists: how long it plays, in ms. */
+  readyMs?: number
+}
+
+/**
+ * How fast this machine's voice runs, learned from every chunk generated.
+ *
+ * On a laptop or integrated graphics card the neural voice generates at
+ * roughly the speed it speaks, so a long chunk queued behind a short one
+ * arrives late and leaves a hole in the middle of the answer. Knowing the
+ * rate lets the speaker hold the start just long enough that nothing after
+ * it runs dry: a brief wait at the beginning instead of stutters throughout.
+ */
+const pace = {
+  /** Generation time per millisecond of speech. Starts pessimistic. */
+  ratio: 1.0,
+  /** Milliseconds of speech per character of text. */
+  msPerChar: 70,
+}
+/** Never hold the start longer than this, whatever the estimate says. */
+const MAX_HOLD_MS = 2500
+
+function learnPace(chars: number, genMs: number, speechMs: number) {
+  // Short phrases are mostly fixed start-up cost and would make the voice look far slower than it is.
+  if (chars < 8 || speechMs < 1500) return
+  pace.ratio = pace.ratio * 0.6 + (genMs / speechMs) * 0.4
+  pace.msPerChar = pace.msPerChar * 0.6 + (speechMs / chars) * 0.4
+}
+
+/** Who is speaking this reply. Chosen once, so a reply never changes voice halfway. */
+type Engine = 'cloud' | 'kokoro' | 'system'
+
+/**
+ * The pauses between chunks, in seconds.
+ *
+ * Generated sentences come with silence at both ends, and a different amount
+ * each time. That is trimmed off and replaced with these, so the rhythm is
+ * even instead of lurching between a breath and a hole.
+ */
+const PAUSE_SENTENCE = 0.16
+const PAUSE_CLAUSE = 0.06
+
+/** A chunk that ends a sentence, allowing a closing quote or bracket. */
+const ENDS_SENTENCE = /[.!?]["'’”)\]]?$/
+
+/**
+ * A long opening sentence is split at its first comma past this many
+ * characters. The neural voice takes about as long to generate a sentence as to
+ * say it, so the length of the first chunk is the silence before he speaks.
+ */
+const FIRST_CLAUSE_MIN = 28
+/** ...only once this much follows the comma without the sentence ending, so he never says "sir." on its own. */
+const FIRST_CLAUSE_REST = 15
+
+/**
+ * Stock phrases, generated once and kept: "Yes, sir?", "Working on it, sir."
+ * and the rest. Those are said at exactly the moments a delay is most
+ * noticeable (answering to his name, the start of a slow task), and with the
+ * neural voice each one used to cost a second of generation every time.
+ */
+const ready = new Map<string, AudioBuffer>()
+let speakersBusy = 0
+
+/** Generate these in the background, one at a time, only while nothing else is speaking. */
+export async function prewarm(lines: string[]): Promise<void> {
+  if (TTS_ENGINE !== 'kokoro') return
+  for (const line of lines) {
+    const text = shape(line)
+    if (!text || ready.has(text)) continue
+    while (speakersBusy > 0) await new Promise((r) => setTimeout(r, 500))
+    if (!kokoro.isReady() || kokoro.isUnavailable()) return
+    const t0 = performance.now()
+    const s = await kokoro.speak(text).catch(() => null)
+    // Also how the first real answer knows this machine's pace.
+    if (s) learnPace(text.length, performance.now() - t0, (s.audio.length / s.rate) * 1000)
+    const buf = s ? toBuffer(s.audio, s.rate) : null
+    if (buf) ready.set(text, buf)
+  }
+}
+
+function pickEngine(): Engine {
+  if (USE_ELEVENLABS || caps().tts || nativeBroken) return 'cloud'
+  if (TTS_ENGINE === 'kokoro' && kokoro.isReady()) return 'kokoro'
+  return 'system'
+}
+
+/** Cut the near-silence off both ends, keeping a little so no consonant is clipped. */
+function trimmed(audio: Float32Array, rate: number): Float32Array {
+  const floor = 0.006
+  let a = 0
+  let b = audio.length - 1
+  while (a < b && Math.abs(audio[a]) < floor) a++
+  while (b > a && Math.abs(audio[b]) < floor) b--
+  const pad = Math.round(rate * 0.02)
+  return audio.subarray(Math.max(0, a - pad), Math.min(audio.length, b + 1 + pad * 3))
+}
+
+function toBuffer(audio: Float32Array, rate: number): AudioBuffer | null {
+  const ctx = outputContext()
+  if (!ctx) return null
+  const pcm = trimmed(audio, rate)
+  if (pcm.length < rate * 0.05) return null
+  const buf = ctx.createBuffer(1, pcm.length, rate)
+  buf.copyToChannel(pcm as Float32Array<ArrayBuffer>, 0)
+  return buf
+}
+
+async function decode(data: ArrayBuffer | null): Promise<AudioBuffer | null> {
+  const ctx = outputContext()
+  if (!data || !ctx) return null
+  const b = await ctx.decodeAudioData(data)
+  return toBuffer(b.getChannelData(0), b.sampleRate)
 }
 
 export function createSpeaker(): Speaker {
@@ -387,10 +525,36 @@ export function createSpeaker(): Speaker {
   let cancelled = false
   let outLevel = 0
   let pumping = false
+  let engine: Engine | null = null
+  /**
+   * Generation runs one chunk at a time, in order, but as far ahead as the
+   * text allows. It used to start only one sentence ahead of playback, so a
+   * sentence longer than the one being spoken arrived late: a gap in the
+   * middle of the answer, every time the next sentence was the longer one.
+   */
+  let generating: Promise<unknown> = Promise.resolve()
+  /** Nothing queued yet: the next chunk is the first thing he says. */
+  let first = true
+  /** Counted in speakersBusy, so background prewarming waits for this one. */
+  let counted = false
+  /** Length of the last chunk queued, which bounds the next one. */
+  let lastLen = 0
+  const release = () => {
+    if (counted) {
+      counted = false
+      speakersBusy--
+    }
+  }
 
-  let currentAudio: HTMLAudioElement | null = null
   let nativeInFlight = false
   let drained: Array<() => void> = []
+  /** Stops whatever chunk is playing or scheduled. */
+  let stopCurrent: (() => void) | null = null
+  let analyser: AnalyserNode | null = null
+  let bins: Uint8Array<ArrayBuffer> | null = null
+  /** When the last chunk ends, on the AudioContext clock, and the pause owed after it. */
+  let endsAt = 0
+  let owed = 0
 
   const settleDrained = () => {
     const waiting = drained
@@ -398,57 +562,110 @@ export function createSpeaker(): Speaker {
     for (const r of waiting) r()
   }
 
+  const engineNow = () => (engine ??= pickEngine())
+
+  /**
+   * How long to wait before starting, given `inHand` ms of audio ready to
+   * play: the worst shortfall between when each queued chunk will finish
+   * generating and when it will be needed.
+   */
+  function holdFor(inHand: number): number {
+    let covered = inHand
+    let generated = 0
+    let need = 0
+    for (const it of queue) {
+      if (it.readyMs != null) {
+        covered += it.readyMs + it.pause * 1000
+        continue
+      }
+      const speech = it.text.length * pace.msPerChar
+      generated += speech * pace.ratio
+      need = Math.max(need, generated - covered)
+      covered += speech + it.pause * 1000
+    }
+    return Math.min(MAX_HOLD_MS, need)
+  }
+
+  function synthesise(text: string): Promise<AudioBuffer | null> | null {
+    const e = engineNow()
+    if (e === 'system') {
+      diag.engine = 'system'
+      return null
+    }
+    diag.engine = e === 'cloud' ? 'elevenlabs' : 'kokoro'
+    const kept = e === 'kokoro' ? ready.get(text) : undefined
+    if (kept) return Promise.resolve(kept)
+    const job = generating.then(async () => {
+      if (cancelled) return null
+      try {
+        if (e === 'cloud') return await decode(await fetchCloudAudio(text))
+        const t0 = performance.now()
+        const s = await kokoro.speak(text)
+        if (!s) return null
+        learnPace(text.length, performance.now() - t0, (s.audio.length / s.rate) * 1000)
+        return toBuffer(s.audio, s.rate)
+      } catch {
+        return null
+      }
+    })
+    generating = job
+    return job
+  }
+
   const enqueue = (sentence: string, priority = false) => {
     if (cancelled) return
-    // Shape once here so both engines get the same text — stripped markdown,
+    // Shape once here so every engine gets the same text: stripped markdown,
     // and the comma before "sir" that buys the beat.
     const text = shape(sentence)
     if (!text) return
-
-    const item: Item = { text }
-    if (priority) {
-      // Genuinely ahead of the queue this time. The old `say()` appended to the
-      // same chain and only appeared to preempt because it was called when the
-      // queue happened to be empty.
-      queue.unshift(item)
-    } else {
-      queue.push(item)
+    first = false
+    if (!counted) {
+      counted = true
+      speakersBusy++
     }
+    const item: Item = {
+      text,
+      pause: ENDS_SENTENCE.test(text) ? PAUSE_SENTENCE : PAUSE_CLAUSE,
+      audio: synthesise(text),
+    }
+    void item.audio?.then((b) => {
+      if (b) item.readyMs = b.duration * 1000
+    })
+    if (priority) queue.unshift(item)
+    else queue.push(item)
+    lastLen = text.length
     void pump()
   }
 
-  /** null means "no audio pipeline, use the system voice directly". */
-  function synthesise(text: string): Promise<string | null> | null {
-    // Prefer the ElevenLabs voice whenever the bridge reports it is available —
-    // for a demo the timbre is worth the round trip, and this is what makes the
-    // premium path automatic with no flag to set. It falls back to the browser
-    // voice on any failure, so a student without a key still hears him speak.
-    // `nativeBroken` latches on once the system voice has proved unusable.
-    if (USE_ELEVENLABS || caps().tts || nativeBroken) {
-      // Recorded at the moment the tier is chosen rather than only when the
-      // native voice latches over. Without this the panel reported 'system'
-      // for a session that had spoken every one of its sentences through
-      // ElevenLabs, which makes the one field naming the engine useless
-      // exactly when you are trying to work out which engine is at fault.
-      diag.engine = 'elevenlabs'
-      return fetchCloudAudio(text).catch(() => null)
+  /**
+   * Queue a sentence, cut at its commas if it is much longer than the chunk
+   * before it. With the neural voice the next chunk has to be generated while
+   * this one plays, so each may only be about half as long again as the last:
+   * a short opening clause followed by one enormous sentence left a hole of
+   * several seconds between them.
+   */
+  const enqueueSentence = (sentence: string) => {
+    if (engineNow() !== 'kokoro') return enqueue(sentence)
+    let rest = sentence
+    for (;;) {
+      const budget = Math.max(90, lastLen * 1.5)
+      if (rest.length <= budget) break
+      const clause = /[,;:–—]\s/g
+      let best = -1
+      for (let m = clause.exec(rest); m; m = clause.exec(rest)) {
+        const cut = m.index + m[0].length
+        if (cut < 30 || rest.length - cut < 20) continue
+        if (cut <= budget) best = cut
+        else {
+          if (best < 0) best = cut
+          break
+        }
+      }
+      if (best < 0) break
+      enqueue(rest.slice(0, best))
+      rest = rest.slice(best)
     }
-    // Only once the model is actually loaded. Asking before then made the
-    // sentence wait for the whole download — a minute of silence on a first
-    // run — when the system voice could have said it straight away. The load
-    // itself was started at boot; the next sentence after it finishes is
-    // George's.
-    if (TTS_ENGINE === 'kokoro' && kokoro.isReady()) {
-      diag.engine = 'kokoro'
-      return kokoro.speak(text).catch(() => null)
-    }
-    diag.engine = 'system'
-    return null
-  }
-
-  /** Start generating an item's audio if it hasn't begun. */
-  const prime = (item: Item | undefined) => {
-    if (item && item.audio === undefined) item.audio = synthesise(item.text)
+    enqueue(rest)
   }
 
   async function pump(): Promise<void> {
@@ -459,13 +676,6 @@ export function createSpeaker(): Speaker {
         if (cancelled) break
         const item = queue.shift()
         if (!item) break
-
-        prime(item)
-        // Exactly one sentence ahead. Priming the whole queue fires every
-        // request at once — four parallel cloud POSTs, or four concurrent
-        // generations against a single ONNX session.
-        prime(queue[0])
-
         await speakOne(item)
       }
     } finally {
@@ -476,23 +686,32 @@ export function createSpeaker(): Speaker {
 
   async function speakOne(item: Item): Promise<void> {
     if (cancelled) return
-    setSpeaking(item.text)
     try {
-      const url = item.audio ? await item.audio : null
+      const buf = item.audio ? await item.audio : null
       if (cancelled) return
-      // A failed generation is not a failed turn — drop to the system voice.
-      if (url) {
-        await playUrl(url, item.text)
+      if (buf) {
+        // Nothing playing (the start of the answer, or after running dry):
+        // hold just long enough that the chunks behind this one are ready in
+        // time. See `pace`.
+        const ctx = outputContext()
+        if (engine === 'kokoro' && ctx && ctx.currentTime >= endsAt) {
+          const hold = holdFor(buf.duration * 1000 + item.pause * 1000)
+          diag.holds = [...diag.holds.slice(-5), { ms: Math.round(hold), queued: queue.length, ratio: +pace.ratio.toFixed(2) }]
+          if (hold > 60) await new Promise((r) => setTimeout(r, hold))
+          if (cancelled) return
+        }
+        await playBuffer(buf, item)
         return
       }
 
+      // No audio: the system voice, chosen or as the fallback for a chunk whose
+      // generation failed.
       const spoke = await speakNative(item.text)
       if (spoke || cancelled) return
 
       // The OS voice produced no sound. That is not recoverable by retrying it,
       // so latch it off and rescue this sentence through the bridge's speech
-      // proxy — which already holds an ElevenLabs key borrowed from the MCP
-      // config. Losing the better timbre is a far smaller failure than a
+      // proxy. Losing the better timbre is a far smaller failure than an
       // assistant that answers in silence.
       if (!nativeBroken) {
         nativeBroken = true
@@ -500,10 +719,10 @@ export function createSpeaker(): Speaker {
         diag.engine = 'elevenlabs'
         console.warn('[jarvis] system voice is not producing sound — using the bridge speech proxy from here on')
       }
-      const rescue = await fetchCloudAudio(item.text).catch(() => null)
+      const rescue = await decode(await fetchCloudAudio(item.text)).catch(() => null)
       if (rescue && !cancelled) {
         diag.rescued++
-        await playUrl(rescue, item.text)
+        await playBuffer(rescue, item)
       }
     } finally {
       if (speaking === item.text) setSpeaking('')
@@ -575,6 +794,7 @@ export function createSpeaker(): Speaker {
 
       u.onstart = () => {
         started = true
+        setSpeaking(text)
         diag.started++
         diag.lastError = ''
         if (watchdog) clearTimeout(watchdog)
@@ -634,41 +854,53 @@ export function createSpeaker(): Speaker {
       speechSynthesis.speak(u)
     })
 
-  const playUrl = (url: string, text: string) =>
+  /**
+   * One chunk, straight into the shared AudioContext and timed against the
+   * end of the previous one, so the pause between them is the one chosen above
+   * rather than however long an <audio> element took to start.
+   */
+  const playBuffer = (buf: AudioBuffer, item: Item) =>
     new Promise<void>((resolve) => {
-      const audio = new Audio(url)
-      currentAudio = audio
-      // The generated path is an engine speaking just as much as the OS voice
-      // is, so it keeps the same books. `spoken` counts the hand-off, `started`
-      // is only incremented once the element reports it is actually playing —
-      // see the onplaying handler below.
-      diag.spoken++
-      diag.lastText = text.slice(0, 60)
-      diag.voice = diag.engine === 'kokoro' ? KOKORO_VOICE : 'ElevenLabs'
-
-      let read: (() => number) | null = null
       const ctx = outputContext()
-      if (ctx) {
-        try {
-          const analyser = ctx.createAnalyser()
-          analyser.fftSize = 256
-          ctx.createMediaElementSource(audio).connect(analyser)
-          analyser.connect(ctx.destination)
-          const bins = new Uint8Array(analyser.frequencyBinCount)
-          read = () => {
-            analyser.getByteFrequencyData(bins as Uint8Array<ArrayBuffer>)
-            let sum = 0
-            for (let i = 2; i < bins.length; i++) sum += bins[i]
-            return Math.min(1, (sum / (bins.length - 2) / 255) * 3.5)
-          }
-        } catch {
-          /* the analyser is a nice-to-have */
-        }
+      if (!ctx) {
+        resolve()
+        return
+      }
+      if (!analyser) {
+        analyser = ctx.createAnalyser()
+        analyser.fftSize = 256
+        analyser.connect(ctx.destination)
+        bins = new Uint8Array(analyser.frequencyBinCount)
+      }
+      const src = ctx.createBufferSource()
+      src.buffer = buf
+      src.connect(analyser)
+
+      const at = Math.max(ctx.currentTime + 0.01, endsAt + owed)
+      endsAt = at + buf.duration
+      owed = item.pause
+      // The echo filter and the self-interrupt guard both key off the moment
+      // sound starts, not the moment the sentence was queued.
+      setSpeaking(item.text, Date.now() + (at - ctx.currentTime) * 1000)
+
+      diag.spoken++
+      diag.lastText = item.text.slice(0, 60)
+      diag.voice = diag.engine === 'kokoro' ? KOKORO_VOICE : 'ElevenLabs'
+      if (ctx.state === 'running') {
+        diag.started++
+        diag.lastError = ''
+      } else {
+        diag.lastError = `audio-context-${ctx.state}`
       }
 
       let raf = 0
       const tick = () => {
-        outLevel = read ? read() : 0.4
+        if (analyser && bins) {
+          analyser.getByteFrequencyData(bins)
+          let sum = 0
+          for (let i = 2; i < bins.length; i++) sum += bins[i]
+          outLevel = Math.min(1, (sum / (bins.length - 2) / 255) * 3.5)
+        }
         raf = requestAnimationFrame(tick)
       }
       tick()
@@ -678,36 +910,25 @@ export function createSpeaker(): Speaker {
         if (done) return
         done = true
         cancelAnimationFrame(raf)
+        // Held rather than zeroed, so the orb doesn't collapse in the pause
+        // between two chunks of the same answer.
         outLevel = 0.12
-        URL.revokeObjectURL(url)
-        if (currentAudio === audio) currentAudio = null
+        if (stopCurrent === stop) stopCurrent = null
         resolve()
       }
-      // Sound is genuinely coming out. This is the cloud/neural counterpart of
-      // SpeechSynthesisUtterance.onstart, and it is what makes the diagnostics
-      // verdict — and the T self-test — tell the truth on the premium path.
-      audio.onplaying = () => {
-        diag.started++
-        diag.lastError = ''
-      }
-      audio.onended = finish
-      audio.onerror = () => {
-        // A decode or network failure on a blob we already hold is rare, but
-        // silent when it happens: the sentence simply never plays and the queue
-        // moves on. Count it rather than letting it look like nothing was said.
-        diag.failures++
-        diag.lastError = 'audio-element'
+      const stop = () => {
+        try {
+          src.stop()
+        } catch {
+          /* not started yet, or already stopped */
+        }
+        endsAt = 0
+        owed = 0
         finish()
       }
-      // The one that matters for barge-in: cancel() pauses the element, and a
-      // paused element never fires `ended`. Without this the promise never
-      // settles and every await behind it hangs for the life of the page.
-      audio.onpause = finish
-      void audio.play().catch((err) => {
-        diag.failures++
-        diag.lastError = String((err as Error)?.name ?? 'play-rejected')
-        finish()
-      })
+      stopCurrent = stop
+      src.onended = finish
+      src.start(at)
     })
 
   return {
@@ -717,6 +938,21 @@ export function createSpeaker(): Speaker {
     push(delta) {
       if (cancelled) return
       buffer += delta
+
+      // The neural voice generates about as fast as it speaks, so a long first
+      // sentence is a long silence. Say its first clause on its own and let
+      // the rest generate while that plays.
+      if (first && engineNow() === 'kokoro') {
+        const comma = /[,;:–—]\s/.exec(buffer.slice(FIRST_CLAUSE_MIN))
+        if (comma) {
+          const cut = FIRST_CLAUSE_MIN + comma.index + comma[0].length
+          const rest = buffer.slice(cut)
+          if (rest.length >= FIRST_CLAUSE_REST && !SENTENCE_END.test(rest) && !SENTENCE_END.test(buffer.slice(0, cut))) {
+            enqueue(buffer.slice(0, cut))
+            buffer = rest
+          }
+        }
+      }
 
       // Drain every complete sentence sitting in the buffer.
       for (;;) {
@@ -732,11 +968,11 @@ export function createSpeaker(): Speaker {
           // Re-scan from after this false boundary by folding it forward.
           const next = SENTENCE_END.exec(rest)!
           const wider = cut + next.index + next[0].length
-          enqueue(buffer.slice(0, wider))
+          enqueueSentence(buffer.slice(0, wider))
           buffer = buffer.slice(wider)
           continue
         }
-        enqueue(candidate)
+        enqueueSentence(candidate)
         buffer = buffer.slice(cut)
       }
 
@@ -752,12 +988,12 @@ export function createSpeaker(): Speaker {
     },
     async end() {
       if (buffer.trim()) {
-        enqueue(buffer)
+        enqueueSentence(buffer)
         buffer = ''
       }
       if (cancelled) return
-      if (!pumping && !queue.length) return
-      await new Promise<void>((resolve) => drained.push(resolve))
+      if (pumping || queue.length) await new Promise<void>((resolve) => drained.push(resolve))
+      release()
     },
     cancel() {
       if (cancelled) return
@@ -778,10 +1014,8 @@ export function createSpeaker(): Speaker {
         // Leaving the engine cancelled is what silences every later sentence.
         speechSynthesis.resume()
       }
-      if (currentAudio) {
-        currentAudio.pause()
-        currentAudio = null
-      }
+      stopCurrent?.()
+      release()
       outLevel = 0
       settleDrained()
     },
@@ -791,7 +1025,7 @@ export function createSpeaker(): Speaker {
 
 /** Only used when USE_ELEVENLABS is on. Bridge proxy first (it already holds
  *  the key), then a direct key, then null to fall back to the native voice. */
-async function fetchCloudAudio(text: string): Promise<string | null> {
+async function fetchCloudAudio(text: string): Promise<ArrayBuffer | null> {
   if (BACKEND === 'bridge') {
     try {
       const res = await fetch(`${BRIDGE_HTTP_URL}/tts`, {
@@ -799,7 +1033,7 @@ async function fetchCloudAudio(text: string): Promise<string | null> {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text }),
       })
-      if (res.ok) return URL.createObjectURL(await res.blob())
+      if (res.ok) return await res.arrayBuffer()
     } catch {
       /* fall through */
     }
@@ -827,7 +1061,7 @@ async function fetchCloudAudio(text: string): Promise<string | null> {
           }),
         },
       )
-      if (res.ok) return URL.createObjectURL(await res.blob())
+      if (res.ok) return await res.arrayBuffer()
     } catch {
       /* fall through */
     }

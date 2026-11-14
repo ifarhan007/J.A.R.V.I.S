@@ -17,21 +17,15 @@
 
 import { KOKORO_VOICE } from '../config'
 
-type Kokoro = {
-  generate: (
-    text: string,
-    opts: { voice: string; speed?: number },
-  ) => Promise<{ toBlob: () => Blob }>
-}
-
-let model: Kokoro | null = null
-let loading: Promise<Kokoro | null> | null = null
+/** True once the voice is loaded and has spoken its first word. */
+let model = false
+let loading: Promise<boolean> | null = null
 let failed = false
 
 /** 0..1 while the model downloads, for the boot readout. */
 let progress = 0
 export const loadProgress = () => progress
-export const isReady = () => model !== null
+export const isReady = () => model
 export const isUnavailable = () => failed
 
 /** Exposed for diagnosis — the console warning alone is easy to miss. */
@@ -69,9 +63,31 @@ const voice = resolveVoice()
 const MAX_FAILURES = 3
 let failures = 0
 
-export async function load(): Promise<Kokoro | null> {
-  if (model) return model
-  if (failed) return null
+/**
+ * The voice runs in a worker of its own (see kokoro.worker.ts). This side
+ * just posts sentences and waits for samples.
+ */
+let worker: Worker | null = null
+let voices: string[] = []
+let nextId = 1
+const pending = new Map<number, (s: Samples | null) => void>()
+
+/** Half precision where the graphics card has it: half the download and about 10% faster, sounding the same. */
+async function pickDtype(): Promise<'fp16' | 'fp32'> {
+  const forced = String(import.meta.env.VITE_KOKORO_DTYPE ?? '')
+  if (forced === 'fp16' || forced === 'fp32') return forced
+  try {
+    const gpu = (navigator as unknown as { gpu?: { requestAdapter: () => Promise<{ features: Set<string> } | null> } }).gpu
+    const adapter = await gpu?.requestAdapter()
+    return adapter?.features.has('shader-f16') ? 'fp16' : 'fp32'
+  } catch {
+    return 'fp32'
+  }
+}
+
+export async function load(): Promise<boolean> {
+  if (model) return true
+  if (failed) return false
   if (loading) return loading
 
   loading = (async () => {
@@ -81,46 +97,65 @@ export async function load(): Promise<Kokoro | null> {
     if (!('gpu' in navigator)) {
       lastError = 'this browser has no WebGPU, so the neural voice would be too slow'
       failed = true
-      loading = null
-      return null
+      return false
     }
     try {
-      const { KokoroTTS, env } = await import('kokoro-js')
-      // The speech engine's own runtime, served from here. Left alone it is
-      // fetched from a CDN, which this page's security policy blocks — so the
-      // voice never loaded at all. The launchers copy the matching files out
-      // of node_modules into public/ort.
-      // In development the dev server will not let code import from public/,
-      // so there it is taken straight from the installed package instead.
-      ;(env as { wasmPaths?: string }).wasmPaths = import.meta.env.DEV
-        ? '/node_modules/onnxruntime-web/dist/'
-        : '/ort/'
-      const tts = await KokoroTTS.from_pretrained(
-        'onnx-community/Kokoro-82M-v1.0-ONNX',
-        {
-          // fp32, not q8. The 8-bit model is a quarter of the download, but
-          // WebGPU cannot run its quantised layers and hands them back to the
-          // processor. Measured on a Ryzen 3 3200G: q8 took 29 s for 5 s of
-          // speech, fp32 on the graphics card 5.1 s — roughly real time, which
-          // is what a conversation needs. 330 MB, downloaded once and cached.
-          dtype: 'fp32',
-          device: 'webgpu',
-          // The callback is a union across several event shapes; only the
-          // download-progress one carries a percentage.
-          progress_callback: (p: unknown) => {
-            const pct = (p as { progress?: number })?.progress
-            if (typeof pct === 'number') progress = pct / 100
-          },
-        },
-      )
+      const dtype = await pickDtype()
+      worker = new Worker(new URL('./kokoro.worker.ts', import.meta.url), { type: 'module' })
+      const ready = new Promise<boolean>((resolve) => {
+        worker!.onmessage = (e: MessageEvent) => {
+          const m = e.data as {
+            type: string
+            value?: number
+            voices?: string[]
+            error?: string
+            id?: number
+            audio?: Float32Array
+            rate?: number
+          }
+          if (m.type === 'progress') progress = m.value ?? progress
+          else if (m.type === 'ready') {
+            voices = m.voices ?? []
+            resolve(true)
+          } else if (m.type === 'failed') {
+            lastError = m.error ?? 'the voice did not load'
+            resolve(false)
+          } else if (m.type === 'audio' || m.type === 'error') {
+            const done = pending.get(m.id!)
+            pending.delete(m.id!)
+            if (m.type === 'audio') done?.({ audio: m.audio!, rate: m.rate! })
+            else {
+              noteFailure(m.error ?? 'unknown')
+              done?.(null)
+            }
+          }
+        }
+        worker!.onerror = (e) => {
+          lastError = e.message || 'the voice worker stopped'
+          resolve(false)
+        }
+      })
+      worker.postMessage({
+        type: 'load',
+        voice,
+        dtype,
+        // The speech engine's own runtime, served from here. Left alone it is
+        // fetched from a CDN, which this page's security policy blocks. The
+        // launchers copy the matching files out of node_modules into public/ort;
+        // in development the dev server serves them from the package itself.
+        wasmPaths: import.meta.env.DEV ? '/node_modules/onnxruntime-web/dist/' : '/ort/',
+      })
+      if (!(await ready)) throw new Error(lastError)
       progress = 1
-      model = tts as unknown as Kokoro
-      return model
+      model = true
+      return true
     } catch (err) {
       console.warn('[jarvis] kokoro unavailable, using the system voice:', err)
       lastError = String((err as Error)?.message ?? err)
       failed = true
-      return null
+      worker?.terminate()
+      worker = null
+      return false
     } finally {
       loading = null
     }
@@ -129,39 +164,46 @@ export async function load(): Promise<Kokoro | null> {
   return loading
 }
 
-/** Synthesise one sentence. Returns null if the model isn't usable. */
-export async function speak(text: string): Promise<string | null> {
-  const tts = await load()
-  if (!tts) return null
-  try {
-    const audio = await tts.generate(text, {
-      voice,
-      // Slightly under natural pace — the character is never hurried, and the
-      // steadiness is most of the characterisation.
-      speed: 0.95,
-    })
-    failures = 0
-    return URL.createObjectURL(audio.toBlob())
-  } catch (err) {
-    // Surfaced rather than swallowed: a silent null here just looks like the
-    // voice quietly reverting to the system one with no explanation.
-    console.error('[jarvis] kokoro generation failed:', err)
-    lastError = String((err as Error)?.message ?? err)
-    failures++
-    if (failures >= MAX_FAILURES) {
-      // Nothing else sets this on the generation path, so without it tts.ts
-      // keeps routing every sentence here and every sentence keeps throwing.
-      failed = true
-      console.warn(
-        `[jarvis] kokoro failed ${failures} times running — the system voice from here on.`,
-      )
-    }
-    return null
+/** The samples of one generated sentence. */
+export type Samples = { audio: Float32Array; rate: number }
+
+function noteFailure(error: string) {
+  // Surfaced rather than swallowed: a silent null here just looks like the
+  // voice quietly reverting to the system one with no explanation.
+  console.error('[jarvis] kokoro generation failed:', error)
+  lastError = error
+  failures++
+  if (failures >= MAX_FAILURES) {
+    // Nothing else sets this on the generation path, so without it tts.ts
+    // keeps routing every sentence here and every sentence keeps failing.
+    failed = true
+    console.warn(`[jarvis] kokoro failed ${failures} times running — the system voice from here on.`)
   }
+}
+
+/**
+ * Synthesise one sentence as raw samples. Returns null if the model isn't
+ * usable.
+ *
+ * Raw rather than a WAV file: the speaker plays these straight into the
+ * shared AudioContext, which skips encoding a WAV, decoding it again and
+ * spinning up an <audio> element for every sentence — each of those cost a
+ * little silence between sentences, and together they were audible.
+ */
+export async function speak(text: string): Promise<Samples | null> {
+  if (!(await load()) || !worker) return null
+  const id = nextId++
+  const out = await new Promise<Samples | null>((resolve) => {
+    pending.set(id, resolve)
+    // Slightly under natural pace — the character is never hurried, and the
+    // steadiness is most of the characterisation.
+    worker!.postMessage({ type: 'speak', id, text, speed: 0.95 })
+  })
+  if (out) failures = 0
+  return out
 }
 
 /** Voice ids this build of the model actually carries. */
 export async function availableVoices(): Promise<string[]> {
-  const tts = (await load()) as unknown as { voices?: Record<string, unknown> } | null
-  return tts?.voices ? Object.keys(tts.voices) : []
+  return (await load()) ? voices : []
 }

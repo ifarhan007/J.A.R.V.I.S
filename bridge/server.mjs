@@ -27,6 +27,7 @@ import { DESKTOP, desktopServer } from './desktop.mjs'
 import { geminiQuery } from './gemini.mjs'
 import { memoryPrompt, memoryServer } from './memory.mjs'
 import { localStamp, remindersServer, startReminders } from './reminders.mjs'
+import { infoServer } from './info.mjs'
 import {
   REMOTE,
   ensureServe,
@@ -41,7 +42,7 @@ import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { openRemote, proxyError, vetTarget, PROXY_UA } from './net.mjs'
-import { probeUrl, renderPage } from './page.mjs'
+import { renderPage } from './page.mjs'
 import {
   builtinTools,
   checkToolUse,
@@ -693,6 +694,25 @@ const PROMPT_TIME = `Time, reminders and timers:
   screen, even if this window is closed. Confirm in a few words with the time:
   "Reminder set for five o'clock."
 
+Weather and briefings:
+- \`weather\` answers any weather question in one fast call; never use a web
+  search for it. Leave the place empty for their home.
+- "Good morning", "brief me", "what's my day like": a short spoken briefing,
+  three or four sentences at most. The day and date from [Now]; the weather
+  (one \`weather\` call); what \`list_reminders\` has due today, if anything;
+  and, if a calendar tool is available, today's first events. Call the tools
+  together, not one after another. Skip anything that is empty rather than
+  saying there is nothing. No headlines unless they ask.
+
+`
+
+const PROMPT_MEDIA = `Music and media:
+- \`media\` steers whatever is playing on the PC — Spotify, YouTube in a
+  browser, any player: pause, play, next, previous, and now_playing for "what
+  is this song". Use it for those requests instead of the screen tools or
+  opening the app. If nothing is playing and they ask to play something
+  specific, open the app or the website with what they asked for.
+
 `
 
 const SYSTEM_PROMPT = [
@@ -701,6 +721,7 @@ const SYSTEM_PROMPT = [
   PROMPT_TIME,
   DESKTOP ? PROMPT_DESKTOP : '',
   PC_CONTROL ? PROMPT_PC : '',
+  PC_CONTROL ? PROMPT_MEDIA : '',
   ALLOW_WRITES ? PROMPT_OPERATOR : '',
   ADMIN ? PROMPT_ADMIN : '',
   PROMPT_BLADES,
@@ -1662,6 +1683,8 @@ wss.on('connection', (socket) => {
         jarvis_memory: memoryServer(),
         // Reminders and timers, watched by the bridge. See reminders.mjs.
         jarvis_reminders: remindersServer(),
+        // Weather and other quick lookups. See info.mjs.
+        jarvis_info: infoServer(),
       },
       // A plain system prompt, not the claude_code preset. The preset is
       // tuned for a coding agent — verbose, file-oriented, and a large chunk

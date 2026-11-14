@@ -6,7 +6,7 @@ import { Ignition } from './ui/Ignition'
 import { Diagnostics } from './ui/Diagnostics'
 import { useStore } from './store'
 import { startVoice, type Voice, type VoiceMode } from './lib/voice'
-import { createSpeaker, cycleVoice, currentVoiceName } from './lib/tts'
+import { createSpeaker, cycleVoice, currentVoiceName, prewarm, unlockSpeech } from './lib/tts'
 import * as sfx from './lib/sfx'
 import * as music from './lib/music'
 import * as hands from './lib/hands'
@@ -14,7 +14,7 @@ import { listenForClap } from './lib/clap'
 import * as camera from './lib/camera'
 import * as kokoro from './lib/kokoro'
 import { TTS_ENGINE } from './config'
-import { forTool, attention } from './lib/fillers'
+import { forTool, attention, stockLines } from './lib/fillers'
 import {
   ask,
   warm,
@@ -355,6 +355,7 @@ export default function App() {
     // Must happen inside the click handler — browsers won't start an
     // AudioContext or speech synthesis without a user gesture.
     await sfx.unlockAudio()
+    unlockSpeech()
     sfx.play('boot')
     // The score. Must be started from inside this click handler for the same
     // reason as the rest of the audio.
@@ -498,6 +499,11 @@ export default function App() {
           store.getState().setBootNote('')
           if (voicePoll.current) clearInterval(voicePoll.current)
           voicePoll.current = null
+          // The label was set at boot, before the neural voice existed, and
+          // went on naming the system voice for the whole session.
+          store.getState().setVoice(currentVoiceName())
+          // His stock phrases, made now so "Yes, sir?" is instant later.
+          if (kokoro.isReady()) void prewarm(stockLines())
         } else if (p > 0 && p < 1) {
           store.getState().setBootNote(`voice ${Math.round(p * 100)}%`)
         }

@@ -170,6 +170,9 @@ export function decideTool(name, allowWrites = false) {
     // Reminders and timers: a list in one file, and a notification later.
     if (server === 'jarvis_reminders') return true
 
+    // Weather and similar lookups: fixed read-only queries. See info.mjs.
+    if (server === 'jarvis_info') return true
+
     const tool = mcpToolOf(name)
     if (EFFECTFUL_VERB.test(tool) && !VETO_EXEMPT.has(`${server}__${tool}`)) {
       return allowWrites

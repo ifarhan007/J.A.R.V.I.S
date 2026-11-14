@@ -30,6 +30,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
+import { MEDIA_ACTIONS, media } from './media.mjs'
 
 const WIN = process.platform === 'win32'
 
@@ -1064,6 +1065,14 @@ export function pcServer({ ask, send } = {}) {
           steps: z.number().optional().describe('How many steps; default 5.'),
         },
         async (a) => reply(await pcAction('volume', a.direction, a.steps)),
+      ),
+      tool(
+        'media',
+        'Control whatever is playing on the PC (Spotify, YouTube in a browser, any media ' +
+          'player): play_pause, play, pause, next, previous, stop — or now_playing to hear ' +
+          'what it is. Works whichever window is in front.',
+        { action: z.enum(MEDIA_ACTIONS) },
+        async (a) => reply(await media(a.action)),
       ),
       tool(
         'power',

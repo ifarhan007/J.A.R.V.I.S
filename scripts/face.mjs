@@ -12,7 +12,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, cpSync, createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import http from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
@@ -45,6 +45,21 @@ export function vendorRuntimes(say = () => {}) {
       say('copied the voice runtime into public/ort')
     } catch (err) {
       say(`could not copy the voice runtime: ${err.message}`)
+    }
+  }
+  // The voice engine itself, as its authors ship it for browsers. The voice
+  // runs in a worker, and bundling the engine into that worker breaks its
+  // pronunciation tables ("Invalid language identifier: en") the same way the
+  // dev server's pre-bundler did; this copy is served untouched instead.
+  const engine = 'node_modules/kokoro-js/dist/kokoro.web.js'
+  const served = 'public/kokoro/kokoro.web.js'
+  if (existsSync(engine) && (!existsSync(served) || statSync(served).size !== statSync(engine).size)) {
+    try {
+      mkdirSync('public/kokoro', { recursive: true })
+      copyFileSync(engine, served)
+      say('copied the voice engine into public/kokoro')
+    } catch (err) {
+      say(`could not copy the voice engine: ${err.message}`)
     }
   }
 }

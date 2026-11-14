@@ -19,4 +19,7 @@ export default defineConfig({
     // untouched fixes it.
     exclude: ['kokoro-js', 'phonemizer', '@huggingface/transformers'],
   },
+  // The voice runs in a module worker that loads its engine on demand, which
+  // needs ES-module workers in the build (the default format cannot split).
+  worker: { format: 'es' },
 })
