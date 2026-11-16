@@ -32,19 +32,28 @@ const post = (msg: unknown, transfer: Transferable[] = []) =>
  * A model can run to completion and hand back the right number of samples
  * with nothing in them: all NaN (half precision overflowing on some cards) or
  * all zero. Played, that is silence with no error anywhere, and from outside
- * it looks exactly like speech. Sampled rather than scanned: one in sixteen is
- * plenty to tell a voice from nothing.
+ * it looks exactly like speech.
+ *
+ * It also repairs the audio in place. The full-precision model is sound but
+ * not clean: measured here, a sentence carries a handful of samples (2 in
+ * 80,000; 22 in 160,000) with absurd values, up to 370,000 where speech stays
+ * under 1. The old WAV path clipped those into inaudible ticks without anyone
+ * noticing. Each is replaced with the sample before it; a result where they
+ * are more than a sliver of the whole is a broken run and is refused.
  */
 function audible(audio: Float32Array): boolean {
   let peak = 0
-  for (let i = 0; i < audio.length; i += 16) {
+  let wild = 0
+  for (let i = 0; i < audio.length; i++) {
     const v = audio[i]
     if (Number.isNaN(v)) return false
     const a = v < 0 ? -v : v
-    if (a > peak) peak = a
+    if (a > 1.5) {
+      wild++
+      audio[i] = i ? audio[i - 1] : 0
+    } else if (a > peak) peak = a
   }
-  // Real speech peaks near 1. Far above that is a broken run, not a loud one.
-  return peak > 0.001 && peak < 4
+  return peak > 0.001 && wild <= audio.length / 200
 }
 
 /** One generation at a time, in arrival order: the model runs on one session. */
