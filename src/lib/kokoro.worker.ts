@@ -26,6 +26,27 @@ let voice = 'bm_george'
 const post = (msg: unknown, transfer: Transferable[] = []) =>
   (self as unknown as { postMessage: (m: unknown, t: Transferable[]) => void }).postMessage(msg, transfer)
 
+/**
+ * Whether these samples are sound at all.
+ *
+ * A model can run to completion and hand back the right number of samples
+ * with nothing in them: all NaN (half precision overflowing on some cards) or
+ * all zero. Played, that is silence with no error anywhere, and from outside
+ * it looks exactly like speech. Sampled rather than scanned: one in sixteen is
+ * plenty to tell a voice from nothing.
+ */
+function audible(audio: Float32Array): boolean {
+  let peak = 0
+  for (let i = 0; i < audio.length; i += 16) {
+    const v = audio[i]
+    if (Number.isNaN(v)) return false
+    const a = v < 0 ? -v : v
+    if (a > peak) peak = a
+  }
+  // Real speech peaks near 1. Far above that is a broken run, not a loud one.
+  return peak > 0.001 && peak < 4
+}
+
 /** One generation at a time, in arrival order: the model runs on one session. */
 let chain: Promise<unknown> = Promise.resolve()
 
@@ -57,7 +78,12 @@ self.onmessage = (e: MessageEvent) => {
         })) as unknown as Tts
         // The first generation compiles the graphics-card programs. Paid now,
         // during boot, rather than as a long silence before his first answer.
-        await tts.generate('Ready.', { voice, speed: 1 })
+        // It is also the proof that this model makes sound on this card.
+        const first = await tts.generate('Ready.', { voice, speed: 1 })
+        if (!audible(first.audio)) {
+          tts = null
+          throw new Error(`the ${msg.dtype} voice model produced no sound on this graphics card`)
+        }
         post({ type: 'ready', voices: Object.keys(tts.voices ?? {}) })
       } catch (err) {
         post({ type: 'failed', error: String((err as Error)?.message ?? err) })
@@ -76,6 +102,10 @@ self.onmessage = (e: MessageEvent) => {
         const out = await tts.generate(msg.text, { voice, speed: msg.speed })
         // Handed over, not copied.
         const audio = out.audio
+        if (!audible(audio)) {
+          post({ type: 'error', id: msg.id, error: 'the voice generated no sound' })
+          return
+        }
         post({ type: 'audio', id: msg.id, audio, rate: out.sampling_rate }, [audio.buffer as ArrayBuffer])
       } catch (err) {
         post({ type: 'error', id: msg.id, error: String((err as Error)?.message ?? err) })

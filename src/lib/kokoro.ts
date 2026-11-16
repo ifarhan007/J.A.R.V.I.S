@@ -72,17 +72,19 @@ let voices: string[] = []
 let nextId = 1
 const pending = new Map<number, (s: Samples | null) => void>()
 
-/** Half precision where the graphics card has it: half the download and about 10% faster, sounding the same. */
-async function pickDtype(): Promise<'fp16' | 'fp32'> {
-  const forced = String(import.meta.env.VITE_KOKORO_DTYPE ?? '')
-  if (forced === 'fp16' || forced === 'fp32') return forced
-  try {
-    const gpu = (navigator as unknown as { gpu?: { requestAdapter: () => Promise<{ features: Set<string> } | null> } }).gpu
-    const adapter = await gpu?.requestAdapter()
-    return adapter?.features.has('shader-f16') ? 'fp16' : 'fp32'
-  } catch {
-    return 'fp32'
-  }
+/**
+ * Full precision, always, unless VITE_KOKORO_DTYPE says otherwise.
+ *
+ * The half-precision model is half the download and a little faster, and for
+ * one day it was chosen automatically wherever the graphics card advertised
+ * `shader-f16`. On a Radeon Vega 8 it then generated audio of exactly the
+ * right length made entirely of NaN: he "spoke" every sentence in silence.
+ * The card claiming the feature says nothing about the model surviving it.
+ * The worker also checks every result now, so an engine that produces
+ * nothing audible fails loudly and the system voice takes over.
+ */
+function pickDtype(): 'fp16' | 'fp32' {
+  return String(import.meta.env.VITE_KOKORO_DTYPE ?? '') === 'fp16' ? 'fp16' : 'fp32'
 }
 
 export async function load(): Promise<boolean> {
@@ -100,7 +102,7 @@ export async function load(): Promise<boolean> {
       return false
     }
     try {
-      const dtype = await pickDtype()
+      const dtype = pickDtype()
       worker = new Worker(new URL('./kokoro.worker.ts', import.meta.url), { type: 'module' })
       const ready = new Promise<boolean>((resolve) => {
         worker!.onmessage = (e: MessageEvent) => {
