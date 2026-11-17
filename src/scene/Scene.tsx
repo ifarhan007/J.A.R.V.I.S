@@ -9,7 +9,6 @@ import {
 } from '@react-three/postprocessing'
 import { BlendFunction } from 'postprocessing'
 import * as THREE from 'three'
-import { Particles } from './Particles'
 import { Orbits } from './Orbits'
 import { useStore, phaseColor, accentFor, type Phase } from '../store'
 
@@ -184,16 +183,21 @@ function Rig() {
   // subject is one unbroken one.
   return (
     <>
-      {/* The ring is retired: the centre is the globe picture in the HUD now
-          (ui/Focus.tsx), which costs the graphics card far less. Core.tsx is
-          kept for the day someone wants it back. */}
-      <Particles drive={drive} />
+      {/* The ring and the dust are both retired: the centre is the globe in
+          the HUD now (ui/Focus.tsx), and the dust behind it made the picture
+          busy and the lines harder to read. Core.tsx and Particles.tsx are
+          kept for the day someone wants them back. */}
       <Orbits />
     </>
   )
 }
 
 export function Scene() {
+  // Orbiting objects are all that is left to draw here, so with none in
+  // orbit there is no canvas at all: no WebGL context, no bloom passes over
+  // an empty frame, and the graphics card is left to the voice.
+  const anything = useStore((s) => s.ui.orbits.length > 0)
+  if (!anything) return null
   return (
     <Canvas
       className="scene"

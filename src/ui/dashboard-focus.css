@@ -104,6 +104,20 @@
   animation: orbTurn 110s linear infinite;
 }
 
+/* The globe itself is drawn, not pictured, so that it can turn: see Sphere in
+   Focus.tsx. It sits exactly where the picture's globe was, inside the rings. */
+.orb-sphere {
+  position: absolute;
+  left: 27%;
+  top: 27%;
+  width: 46%;
+  height: 46%;
+  color: color-mix(in srgb, var(--accent) 50%, #fff);
+  opacity: calc(0.85 + var(--lvl) * 0.4);
+  transition: color 600ms ease;
+  filter: drop-shadow(0 0 0.35em color-mix(in srgb, var(--accent) 75%, transparent));
+}
+
 /* The halo behind it, and the hot point in the middle. Both swell with his voice. */
 .orb-glow {
   inset: -18% !important;
