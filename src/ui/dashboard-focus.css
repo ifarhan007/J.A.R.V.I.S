@@ -232,3 +232,41 @@
   .hud .orb-glow,
   .hud .dash-state { animation: none !important }
 }
+
+/* ---------------------------------------------------------- every screen */
+
+/* Narrow and portrait screens: the globe is centred with the conversation
+   under it, so it is sized to the room actually left between the title bar and
+   the ask bar, instead of to the width, which let it run down under the voice
+   panel on anything taller than it is wide. */
+@media (max-width: 980px), (max-aspect-ratio: 5 / 4) {
+  .hud {
+    --orb-size: max(8em, min(84vw, calc(100vh - 2 * (var(--edge) + var(--bar-h)) - 2 * var(--gap) - 17.5em)));
+    --core-y: calc(var(--edge) + var(--bar-h) + var(--gap) + var(--orb-size) / 2);
+  }
+  .dash-orb { width: var(--orb-size) }
+  /* The voice panel keeps its own height at the bottom. A later rule meant for
+     wide screens (flex: 1.3) made it stretch the full height of the screen,
+     behind the globe. */
+  .dash-left .dash-voice {
+    flex: 0 0 auto;
+    width: min(calc(100vw - 2 * var(--edge) - 0.8em), 34em);
+    max-height: 26vh;
+  }
+  /* Centred under the globe, like everything else on a narrow screen. */
+  .dash-left {
+    left: var(--edge);
+    right: var(--edge);
+    width: auto;
+    align-items: center;
+  }
+}
+
+/* Phone widths: the bottom bar has no room for the power buttons, which were
+   pushed off the left edge. Shutting down is still on the Quick Access tile,
+   and he can be asked. */
+@media (max-width: 560px) {
+  .db-power,
+  .db-tag .db-pbtn[aria-label='Toggle full screen'] { display: none }
+  .db-tag { min-width: 0 }
+}
