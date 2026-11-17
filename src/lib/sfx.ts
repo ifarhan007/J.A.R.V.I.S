@@ -6,8 +6,8 @@
  * licence to worry about, a few hundred bytes instead of a few megabytes.
  *
  * To use real recordings instead, drop matching files into `public/audio/`
- * (boot.mp3, wake.mp3, listen.mp3, tool.mp3, done.mp3, error.mp3) and they take
- * over automatically. Pixabay's sci-fi UI and HUD packs are the usual source —
+ * (boot.mp3, wake.mp3, listen.mp3, tool.mp3, done.mp3, error.mp3) and name
+ * them in VITE_SFX_FILES, e.g. VITE_SFX_FILES=wake,done. Pixabay's sci-fi UI and HUD packs are the usual source —
  * CC0, no attribution, safe on a monetised channel. `ambient.mp3` is not one of
  * these: the looping bed is music.ts's, and the oscillator pair at the bottom of
  * this file is only the fallback for when that file isn't there.
@@ -77,9 +77,20 @@ export async function unlockAudio(): Promise<void> {
   void loadOverrides()
 }
 
-/** Pick up any real audio files the user has dropped into public/audio/. */
+/**
+ * Pick up real audio files the user has dropped into public/audio/.
+ *
+ * Only the ones named in VITE_SFX_FILES (e.g. "wake,done"). This used to try
+ * all six on every start, and on a machine with none of them — every machine,
+ * by default — that was six "not found" errors in the console each time,
+ * burying any error that mattered.
+ */
 async function loadOverrides() {
-  const cues: Cue[] = ['boot', 'wake', 'listen', 'tool', 'done', 'error']
+  const all: Cue[] = ['boot', 'wake', 'listen', 'tool', 'done', 'error']
+  const named = String(import.meta.env.VITE_SFX_FILES ?? '')
+    .split(',')
+    .map((s) => s.trim())
+  const cues = all.filter((c) => named.includes(c))
   await Promise.all(
     cues.map(async (cue) => {
       if (samples.has(cue)) return

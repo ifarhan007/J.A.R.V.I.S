@@ -252,6 +252,8 @@ type State = {
   phoneOpen: boolean
   /** The PC health check: running, a finished report, or nothing. See bridge/diagnose.mjs. */
   diagnosis: Diagnosis | null
+  /** Whether the list of every country's clock is open. */
+  clocksOpen: boolean
   /** Transient status line during boot, e.g. the voice model download. */
   bootNote: string
   /** Cards currently on the display, newest last. */
@@ -272,6 +274,7 @@ type State = {
   setAppsOpen: (open: boolean) => void
   setPhoneOpen: (open: boolean) => void
   setDiagnosis: (d: Diagnosis | null) => void
+  setClocksOpen: (open: boolean) => void
   setBootNote: (n: string) => void
   pushPanel: (p: Panel) => void
   clearPanels: () => void
@@ -313,6 +316,7 @@ export const useStore = create<State>((set) => ({
   appsOpen: false,
   phoneOpen: false,
   diagnosis: null,
+  clocksOpen: false,
   panels: [],
   blades: [],
   focusedBlade: null,
@@ -327,6 +331,7 @@ export const useStore = create<State>((set) => ({
   setAppsOpen: (appsOpen) => set({ appsOpen }),
   setPhoneOpen: (phoneOpen) => set({ phoneOpen }),
   setDiagnosis: (diagnosis) => set({ diagnosis }),
+  setClocksOpen: (clocksOpen) => set({ clocksOpen }),
   setBootNote: (bootNote) => set({ bootNote }),
   // Three is as many as fits around the reactor without crowding it. Sticky
   // panels are exempt from the cull — the tool description promises they stay
@@ -453,18 +458,18 @@ export const useStore = create<State>((set) => ({
 
 /** Colour identity per phase — shared by the 3D scene and the 2D HUD. */
 export const phaseColor: Record<Phase, string> = {
-  // The resting states are the dashboard's blue, so the reactor and the frame
-  // around it are one colour when nothing is happening. The three working
-  // states below keep their own hues: that contrast is how you can tell at a
-  // glance that he is thinking, using a tool, or answering.
+  // One blue, whatever he is doing. Thinking, tools and answering used to have
+  // their own hues (amber, violet, green); now the state shows as a pulse in
+  // the same blue instead (data-phase on .hud, see dashboard-focus.css), so the
+  // screen keeps one colour scheme.
   offline: '#0b3a5c',
   boot: '#1a9fe0',
   dormant: '#168fd6',
-  waking: '#7fd8ff',
+  waking: '#2cc0ff',
   listening: '#2cc0ff',
-  thinking: '#f0a93c',
-  tooling: '#a97bff',
-  speaking: '#3ef2a8',
+  thinking: '#2cc0ff',
+  tooling: '#2cc0ff',
+  speaking: '#2cc0ff',
 }
 
 /**

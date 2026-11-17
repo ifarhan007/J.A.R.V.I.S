@@ -689,7 +689,23 @@ function WorldClock({ place }: { place: Place }) {
   }, [place])
 
   return (
-    <Panel title="World Clock" className="dash-clock">
+    <Panel
+      title="World Clock"
+      className="dash-clock"
+      aside={
+        <button
+          type="button"
+          className="dpr-all"
+          title="Every country's time"
+          onClick={(e) => {
+            e.currentTarget.blur()
+            useStore.getState().setClocksOpen(true)
+          }}
+        >
+          View all <Icon name="send" />
+        </button>
+      }
+    >
       <div className="dc-wrap">
         <svg className="dc-map" viewBox={`0 0 ${MAP_W} ${MAP_H}`} aria-hidden="true">
           <path className="dc-land" d={LAND_PATH} />

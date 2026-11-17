@@ -273,6 +273,8 @@ function issueTicket(path) {
 /** A file name with nothing in it Windows would refuse or misread. */
 const safeName = (raw) =>
   basename(String(raw ?? '').replace(/[\\/]/g, '_'))
+    // Control characters are exactly what this is for: Windows rejects them in names.
+    // oxlint-disable-next-line no-control-regex
     .replace(/[<>:"|?*\x00-\x1f]/g, '_')
     .replace(/[. ]+$/, '')
     .slice(0, 180)

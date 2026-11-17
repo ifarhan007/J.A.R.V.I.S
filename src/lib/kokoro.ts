@@ -15,7 +15,7 @@
  * voice until it is ready, and anything that goes wrong falls back to that.
  */
 
-import { KOKORO_VOICE } from '../config'
+import { BRIDGE_HTTP_URL, KOKORO_VOICE } from '../config'
 
 /** True once the voice is loaded and has spoken its first word. */
 let model = false
@@ -87,10 +87,74 @@ function pickDtype(): 'fp16' | 'fp32' {
   return String(import.meta.env.VITE_KOKORO_DTYPE ?? '') === 'fp16' ? 'fp16' : 'fp32'
 }
 
+/**
+ * Where George runs: 'cpu' is the bridge, on the processor (bridge/voice.mjs);
+ * anything else is this page's worker, on the graphics card. The Radeon Vega 8
+ * computes the model wrongly (speech comes out as hiss), so that machine sets
+ * VITE_KOKORO_DEVICE=cpu.
+ */
+const ON_BRIDGE = String(import.meta.env.VITE_KOKORO_DEVICE ?? '') === 'cpu'
+
+/** Wait for the bridge's voice to finish loading: the first time, a download of a few hundred MB. */
+async function loadOnBridge(): Promise<boolean> {
+  for (let i = 0; i < 900; i++) {
+    try {
+      const res = await fetch(`${BRIDGE_HTTP_URL}/voice/status`, { cache: 'no-store' })
+      const s = (await res.json()) as { ready: boolean; loading: boolean; error: string }
+      if (s.ready) return true
+      if (s.error) {
+        lastError = s.error
+        return false
+      }
+      progress = Math.min(0.95, progress + 0.01)
+    } catch {
+      /* the bridge is still starting */
+    }
+    await new Promise((r) => setTimeout(r, 1000))
+  }
+  lastError = 'the voice did not load within fifteen minutes'
+  return false
+}
+
+async function speakOnBridge(text: string): Promise<Samples | null> {
+  try {
+    const res = await fetch(`${BRIDGE_HTTP_URL}/voice`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, voice, speed: 0.95 }),
+    })
+    if (!res.ok) {
+      noteFailure(await res.text())
+      return null
+    }
+    const rate = Number(res.headers.get('x-sample-rate')) || 24000
+    return { audio: new Float32Array(await res.arrayBuffer()), rate }
+  } catch (err) {
+    noteFailure(String((err as Error)?.message ?? err))
+    return null
+  }
+}
+
 export async function load(): Promise<boolean> {
   if (model) return true
   if (failed) return false
   if (loading) return loading
+
+  if (ON_BRIDGE) {
+    loading = loadOnBridge().then((ok) => {
+      loading = null
+      if (ok) {
+        progress = 1
+        model = true
+        voices = [...VOICES]
+      } else {
+        console.warn('[jarvis] George is unavailable on the processor, using the system voice:', lastError)
+        failed = true
+      }
+      return ok
+    })
+    return loading
+  }
 
   loading = (async () => {
     // Without the graphics card the voice runs on the processor, and measured
@@ -193,7 +257,13 @@ function noteFailure(error: string) {
  * little silence between sentences, and together they were audible.
  */
 export async function speak(text: string): Promise<Samples | null> {
-  if (!(await load()) || !worker) return null
+  if (!(await load())) return null
+  if (ON_BRIDGE) {
+    const out = await speakOnBridge(text)
+    if (out) failures = 0
+    return out
+  }
+  if (!worker) return null
   const id = nextId++
   const out = await new Promise<Samples | null>((resolve) => {
     pending.set(id, resolve)

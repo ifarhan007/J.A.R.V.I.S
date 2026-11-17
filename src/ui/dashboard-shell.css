@@ -466,7 +466,13 @@
   gap: 1em;
 }
 .ds-core .ds-bar { width: 8.5em }
-.ds-core .ds-v { min-width: 0 }
+/* A fixed width for the status word, the width of the longest (LISTENING).
+   Sized to its content, the column grew and shrank as the word changed from
+   READY to ACTIVE and back, and every row's text slid sideways with it. */
+.ds-core .ds-v {
+  min-width: 6.4em;
+  text-align: right;
+}
 .ds-chart {
   flex: none;
   height: 2.1em;

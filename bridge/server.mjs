@@ -28,6 +28,7 @@ import { geminiQuery } from './gemini.mjs'
 import { memoryPrompt, memoryServer } from './memory.mjs'
 import { localStamp, remindersServer, startReminders } from './reminders.mjs'
 import { infoServer } from './info.mjs'
+import { loadVoice, speakWithVoice, voiceStatus } from './voice.mjs'
 import {
   REMOTE,
   ensureServe,
@@ -1219,6 +1220,53 @@ const handleRequest = async (req, res) => {
     }
   }
 
+  // George on the processor. See voice.mjs.
+  if (req.method === 'GET' && req.url === '/voice/status') {
+    void loadVoice()
+    res.writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' })
+    return res.end(JSON.stringify(voiceStatus()))
+  }
+  if (req.method === 'POST' && req.url === '/voice') {
+    let body = ''
+    for await (const chunk of req) {
+      body += chunk
+      if (body.length > 16 * 1024) {
+        req.destroy()
+        res.writeHead(400, cors)
+        return res.end('body too large')
+      }
+    }
+    let ask
+    try {
+      ask = JSON.parse(body || '{}')
+    } catch {
+      res.writeHead(400, cors)
+      return res.end('bad json')
+    }
+    if (!ask?.text) {
+      res.writeHead(400, cors)
+      return res.end('no text')
+    }
+    try {
+      const out = await speakWithVoice(ask.text, { voice: ask.voice, speed: ask.speed })
+      if (!out) {
+        res.writeHead(503, cors)
+        return res.end(voiceStatus().error || 'voice not ready')
+      }
+      res.writeHead(200, {
+        ...cors,
+        'content-type': 'application/octet-stream',
+        'x-sample-rate': String(out.rate),
+        'access-control-expose-headers': 'x-sample-rate',
+        'cache-control': 'no-store',
+      })
+      return res.end(Buffer.from(out.audio.buffer, out.audio.byteOffset, out.audio.byteLength))
+    } catch (err) {
+      res.writeHead(500, cors)
+      return res.end(String(err?.message ?? err))
+    }
+  }
+
   if (req.method === 'POST' && req.url === '/tts') {
     const key = elevenKey()
     if (!key) {
@@ -1433,6 +1481,9 @@ const bound = server.address()
 console.log(
   `[jarvis] bridge listening on ws://${bound.family === 'IPv6' ? `[${bound.address}]` : bound.address}:${bound.port}`,
 )
+// George on the processor: start loading now, so he is ready by the time the
+// boot sequence ends. See voice.mjs.
+if (process.env.VITE_TTS_ENGINE === 'kokoro' && process.env.VITE_KOKORO_DEVICE === 'cpu') void loadVoice()
 if (!LOOPBACK) {
   console.warn(
     `[jarvis] WARNING: listening on ${HOST}, not loopback — other machines on this network can reach the bridge`,

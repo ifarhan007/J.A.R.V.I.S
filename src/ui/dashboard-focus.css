@@ -189,3 +189,46 @@
   .orb-globe { animation: none }
   :root { transition: none }
 }
+
+/* ------------------------------------------------------------------ pulse */
+
+/* What he is doing shows as a pulse in the one blue, not as a change of
+   colour: a slow breath while he listens, a quicker beat while he thinks or
+   works (files, the system, the web). While he speaks the globe already moves
+   with his voice, so nothing extra is added. */
+.hud[data-phase='listening'] .orb-glow,
+.hud[data-phase='waking'] .orb-glow { animation: hudBreathe 1.8s ease-in-out infinite }
+.hud[data-phase='thinking'] .orb-glow,
+.hud[data-phase='tooling'] .orb-glow { animation: hudBeat 0.9s ease-in-out infinite }
+
+.hud[data-phase='listening'] .dash-state,
+.hud[data-phase='waking'] .dash-state { animation: hudText 1.8s ease-in-out infinite }
+.hud[data-phase='thinking'] .dash-state,
+.hud[data-phase='tooling'] .dash-state { animation: hudText 0.9s ease-in-out infinite }
+
+.hud[data-phase='listening'] .rt-arcs,
+.hud[data-phase='waking'] .rt-arcs { animation: rtTurn 60s linear infinite reverse, hudArcs 1.8s ease-in-out infinite }
+.hud[data-phase='thinking'] .rt-arcs,
+.hud[data-phase='tooling'] .rt-arcs { animation: rtTurn 20s linear infinite reverse, hudArcs 0.9s ease-in-out infinite }
+
+@keyframes hudBreathe {
+  0%, 100% { opacity: 0.35; transform: scale(0.97) }
+  50% { opacity: 1; transform: scale(1.04) }
+}
+@keyframes hudBeat {
+  0%, 100% { opacity: 0.45; transform: scale(0.98) }
+  50% { opacity: 1.15; transform: scale(1.06) }
+}
+@keyframes hudText {
+  0%, 100% { opacity: 0.55 }
+  50% { opacity: 1 }
+}
+@keyframes hudArcs {
+  0%, 100% { opacity: 0.45 }
+  50% { opacity: 1 }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud .orb-glow,
+  .hud .dash-state { animation: none !important }
+}
