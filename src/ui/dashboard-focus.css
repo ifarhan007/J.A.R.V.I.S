@@ -270,3 +270,14 @@
   .db-tag .db-pbtn[aria-label='Toggle full screen'] { display: none }
   .db-tag { min-width: 0 }
 }
+
+/* Quick Access labels: a long one ("Task Manager") was wider than its tile and
+   cut off at both sides, because labels were set never to wrap. It now breaks
+   onto a second line, centred. */
+.dq-tile span {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+  overflow-wrap: break-word;
+}

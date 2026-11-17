@@ -695,3 +695,4 @@
   .db-pbtn[data-armed='1'],
   .db-pbtn-cancel { animation: none }
 }
+.ds-rows .ds-v[data-hot='1'] { color: var(--dash-bad) }

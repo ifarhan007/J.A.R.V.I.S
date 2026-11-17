@@ -96,11 +96,28 @@ async function sampleDisk() {
 let winNet = null
 let winWatcher = null
 
+/**
+ * Temperatures, read from LibreHardwareMonitor when it is running.
+ *
+ * Windows' own thermal zone needs administrator rights, and on this machine's
+ * AMD board it is a fixed placeholder anyway (16.9 °C, colder than the room).
+ * LibreHardwareMonitor reads the processor's real sensor with a driver, runs
+ * with administrator rights itself, and publishes what it reads in WMI, where
+ * anyone may read it. Every fourth line, to keep the loop light. -1 means no
+ * reading: the monitor is not running, or has no such sensor.
+ */
+let winTemp = null
+
 const WIN_NET_SCRIPT =
-  "$ErrorActionPreference = 'SilentlyContinue'; while ($true) { " +
+  "$ErrorActionPreference = 'SilentlyContinue'; $n = 0; $c = -1; $g = -1; while ($true) { " +
   "$s = Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Get-NetAdapterStatistics; " +
   '$r = ($s | Measure-Object ReceivedBytes -Sum).Sum; $t = ($s | Measure-Object SentBytes -Sum).Sum; ' +
-  '[Console]::Out.WriteLine("$r $t"); [Console]::Out.Flush(); Start-Sleep -Milliseconds 1500 }'
+  'if ($n % 4 -eq 0) { $c = -1; $g = -1; ' +
+  "$ts = Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor | Where-Object SensorType -eq 'Temperature'; " +
+  "$cpu = $ts | Where-Object { $_.Parent -match 'cpu' } | Sort-Object { if ($_.Name -match 'Tctl|Tdie|Package') { 0 } else { 1 } } | Select-Object -First 1; " +
+  "$gpu = $ts | Where-Object { $_.Parent -match 'gpu' -and $_.Name -match 'Core|GPU' } | Select-Object -First 1; " +
+  'if ($cpu) { $c = [math]::Round($cpu.Value, 1) }; if ($gpu) { $g = [math]::Round($gpu.Value, 1) } }; $n++; ' +
+  '[Console]::Out.WriteLine("$r $t $c $g"); [Console]::Out.Flush(); Start-Sleep -Milliseconds 1500 }'
 
 function watchWindowsNet() {
   if (winWatcher) return
@@ -113,9 +130,13 @@ function watchWindowsNet() {
     pending += chunk
     let nl
     while ((nl = pending.indexOf('\n')) >= 0) {
-      const [rx, tx] = pending.slice(0, nl).trim().split(/\s+/).map(Number)
+      const [rx, tx, cpuT, gpuT] = pending.slice(0, nl).trim().split(/\s+/).map(Number)
       pending = pending.slice(nl + 1)
       if (Number.isFinite(rx) && Number.isFinite(tx)) winNet = { rx, tx, wide: true, at: Date.now() }
+      winTemp = {
+        cpu: Number.isFinite(cpuT) && cpuT > 0 ? cpuT : null,
+        gpu: Number.isFinite(gpuT) && gpuT > 0 ? gpuT : null,
+      }
     }
   })
   winWatcher.on('exit', () => {
@@ -129,6 +150,12 @@ function watchWindowsNet() {
   winWatcher.stdout.unref?.()
 }
 process.on('exit', () => winWatcher?.kill())
+
+/** The latest temperatures, or null: see winTemp. Starts the reader if needed. */
+export function temperatures() {
+  if (WIN) watchWindowsNet()
+  return winTemp
+}
 
 /** Total bytes received / sent since boot, across real interfaces. */
 async function netTotals() {
@@ -358,6 +385,8 @@ export async function systemSnapshot() {
       memFree: Math.round(os.freemem() / 1048576),
       /** Seconds since the machine started. */
       uptime: Math.round(os.uptime()),
+      /** °C from LibreHardwareMonitor, or null when it is not running. */
+      temp: winTemp,
     }
   } catch {
     return { ok: true, cpu: null, mem: null, disk: null, net: null, procs: [] }

@@ -654,12 +654,24 @@ function SystemStatus({
           <span className="ds-v">{core}</span>
         </span>
 
-        {/* The drawing this follows shows a temperature here. Windows only
-            gives that reading to an administrator, so this shows something
-            that can actually be measured instead of a number made up. */}
-        <Icon name="ram" />
-        <span className="ds-k">Memory free</span>
-        <span className="ds-v ds-plain">{freeGb}</span>
+        {/* The drawing this follows shows a temperature here. The real one
+            comes from LibreHardwareMonitor (see bridge/system.mjs); without
+            it, memory, rather than a number made up. */}
+        {stats?.temp?.cpu != null ? (
+          <>
+            <Icon name="cpu" />
+            <span className="ds-k">CPU temp</span>
+            <span className="ds-v ds-plain" data-hot={stats.temp.cpu >= 85 ? '1' : '0'}>
+              {Math.round(stats.temp.cpu)} °C
+            </span>
+          </>
+        ) : (
+          <>
+            <Icon name="ram" />
+            <span className="ds-k">Memory free</span>
+            <span className="ds-v ds-plain">{freeGb}</span>
+          </>
+        )}
 
         <Icon name="clock" />
         <span className="ds-k">Uptime</span>

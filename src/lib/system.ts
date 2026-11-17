@@ -22,6 +22,8 @@ export type SystemStats = {
   procs: { name: string; mb: number }[]
   /** Seconds since the machine started. */
   uptime?: number
+  /** Degrees C from LibreHardwareMonitor, when it is running. */
+  temp?: { cpu: number | null; gpu: number | null } | null
   /** Installed and free memory, in megabytes. */
   memTotal?: number
   memFree?: number
