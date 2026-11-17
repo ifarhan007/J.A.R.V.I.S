@@ -14,6 +14,7 @@
  */
 
 import { execFile } from 'node:child_process'
+import { temperatures } from './system.mjs'
 
 const WIN = process.platform === 'win32'
 
@@ -42,7 +43,6 @@ Try-Get 'crashes' {
   [ordered]@{ count = $e.Count; top = @($top) }
 }
 Try-Get 'diskErrors' { @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'disk', 'Ntfs'; Level = 1, 2; StartTime = (Get-Date).AddDays(-30) } -ErrorAction SilentlyContinue).Count }
-Try-Get 'thermal' { $t = @(Get-CimInstance -Namespace root/WMI -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop); [math]::Round((($t | Measure-Object CurrentTemperature -Maximum).Maximum / 10) - 273.15) }
 Try-Get 'battery' { $b = Get-CimInstance Win32_Battery; if ($b) { [ordered]@{ percent = [int]$b.EstimatedChargeRemaining } } else { $false } }
 
 $out | ConvertTo-Json -Depth 5 -Compress
@@ -231,8 +231,8 @@ export function judge(f) {
   }
 
   // Temperature
-  if (f.thermal == null) checks.push(unknown('thermal', 'Temperature'))
-  else add('thermal', 'Temperature', f.thermal > 90 ? 'bad' : f.thermal > 80 ? 'warn' : 'ok', f.thermal > 80 ? 'The PC is running hot.' : 'Temperature is normal.', `${f.thermal}°C at the hottest sensor`)
+  if (f.thermal == null) checks.push(unknown('thermal', 'Temperature', 'LibreHardwareMonitor is not running, so the temperature sensors cannot be read.'))
+  else add('thermal', 'Temperature', f.thermal > 90 ? 'bad' : f.thermal > 80 ? 'warn' : 'ok', f.thermal > 80 ? 'The processor is running hot.' : 'Temperature is normal.', `Processor ${Math.round(f.thermal)}°C` + (f.gpuThermal != null ? ` · graphics ${Math.round(f.gpuThermal)}°C` : ''))
 
   if (f.battery && f.battery.percent != null) add('battery', 'Battery', f.battery.percent < 15 ? 'warn' : 'ok', `Battery at ${f.battery.percent}%.`)
 
@@ -244,7 +244,13 @@ const RANK = { bad: 0, warn: 1, unavailable: 2, ok: 3 }
 /** Run the whole diagnosis. Returns { at, checks, counts, headline } or null off Windows. */
 export async function diagnose() {
   if (!WIN) return null
-  const facts = await gather()
+  const [facts, temp] = await Promise.all([gather(), temperatures().catch(() => null)])
+  // The real sensors, from LibreHardwareMonitor (see system.mjs). Windows' own
+  // thermal zone is a fixed placeholder on this AMD board, so it is not asked.
+  if (facts) {
+    facts.thermal = temp?.cpu ?? null
+    facts.gpuThermal = temp?.gpu ?? null
+  }
   if (!facts) return null
   const checks = judge(facts).sort((a, b) => RANK[a.status] - RANK[b.status])
   const counts = { ok: 0, warn: 0, bad: 0, unavailable: 0 }

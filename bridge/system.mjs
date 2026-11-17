@@ -97,27 +97,53 @@ let winNet = null
 let winWatcher = null
 
 /**
- * Temperatures, read from LibreHardwareMonitor when it is running.
+ * Temperatures, from LibreHardwareMonitor when it is running.
  *
  * Windows' own thermal zone needs administrator rights, and on this machine's
  * AMD board it is a fixed placeholder anyway (16.9 °C, colder than the room).
- * LibreHardwareMonitor reads the processor's real sensor with a driver, runs
- * with administrator rights itself, and publishes what it reads in WMI, where
- * anyone may read it. Every fourth line, to keep the loop light. -1 means no
- * reading: the monitor is not running, or has no such sensor.
+ * LibreHardwareMonitor reads the real sensors with its driver, runs with
+ * administrator rights itself (a sign-in task), and serves what it reads at
+ * http://127.0.0.1:8085/data.json, which anyone on this PC may read. Windows
+ * Firewall keeps that port closed to the network. null means no reading: the
+ * monitor is not running, or has no such sensor.
  */
 let winTemp = null
+let tempAt = 0
+const TEMP_URL = process.env.JARVIS_TEMP_URL || 'http://127.0.0.1:8085/data.json'
+
+/** Every temperature in the monitor's tree, with the hardware it belongs to. */
+function temperatureSensors(node, hardware = '', out = []) {
+  const value = Number.parseFloat(String(node?.Value ?? ''))
+  if (/°C/.test(String(node?.Value ?? '')) && Number.isFinite(value)) out.push({ hardware, name: String(node.Text ?? ''), value })
+  // Hardware nodes have an ImageURL naming their kind (cpu.png, ati.png,
+  // mainboard.png...); sensors inherit the nearest one.
+  const own = /images_icon\/(cpu|ati|nvidia|intel|gpu|mainboard|hdd|nic|ram)/i.exec(String(node?.ImageURL ?? ''))?.[1]
+  for (const child of node?.Children ?? []) temperatureSensors(child, own ? `${own}:${node.Text}` : hardware, out)
+  return out
+}
+
+async function refreshTemp() {
+  if (Date.now() - tempAt < 5000) return
+  tempAt = Date.now()
+  try {
+    const res = await fetch(TEMP_URL, { signal: AbortSignal.timeout(2000) })
+    const all = temperatureSensors(await res.json())
+    const cpuSensors = all.filter((s) => /^cpu:/i.test(s.hardware))
+    const cpu =
+      cpuSensors.find((s) => /tctl|tdie|package/i.test(s.name)) ?? cpuSensors.find((s) => /core/i.test(s.name)) ?? all.find((s) => /^cpu$/i.test(s.name))
+    // A graphics card's core, or a built-in GPU's "GFX" reading on the processor.
+    const gpu = all.find((s) => /^(ati|nvidia|gpu):/i.test(s.hardware) && /core|gpu/i.test(s.name)) ?? cpuSensors.find((s) => /gfx/i.test(s.name))
+    winTemp = { cpu: cpu ? Math.round(cpu.value * 10) / 10 : null, gpu: gpu ? Math.round(gpu.value * 10) / 10 : null }
+  } catch {
+    winTemp = null
+  }
+}
 
 const WIN_NET_SCRIPT =
-  "$ErrorActionPreference = 'SilentlyContinue'; $n = 0; $c = -1; $g = -1; while ($true) { " +
+  "$ErrorActionPreference = 'SilentlyContinue'; while ($true) { " +
   "$s = Get-NetAdapter -Physical | Where-Object Status -eq 'Up' | Get-NetAdapterStatistics; " +
   '$r = ($s | Measure-Object ReceivedBytes -Sum).Sum; $t = ($s | Measure-Object SentBytes -Sum).Sum; ' +
-  'if ($n % 4 -eq 0) { $c = -1; $g = -1; ' +
-  "$ts = Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor | Where-Object SensorType -eq 'Temperature'; " +
-  "$cpu = $ts | Where-Object { $_.Parent -match 'cpu' } | Sort-Object { if ($_.Name -match 'Tctl|Tdie|Package') { 0 } else { 1 } } | Select-Object -First 1; " +
-  "$gpu = $ts | Where-Object { $_.Parent -match 'gpu' -and $_.Name -match 'Core|GPU' } | Select-Object -First 1; " +
-  'if ($cpu) { $c = [math]::Round($cpu.Value, 1) }; if ($gpu) { $g = [math]::Round($gpu.Value, 1) } }; $n++; ' +
-  '[Console]::Out.WriteLine("$r $t $c $g"); [Console]::Out.Flush(); Start-Sleep -Milliseconds 1500 }'
+  '[Console]::Out.WriteLine("$r $t"); [Console]::Out.Flush(); Start-Sleep -Milliseconds 1500 }'
 
 function watchWindowsNet() {
   if (winWatcher) return
@@ -130,13 +156,9 @@ function watchWindowsNet() {
     pending += chunk
     let nl
     while ((nl = pending.indexOf('\n')) >= 0) {
-      const [rx, tx, cpuT, gpuT] = pending.slice(0, nl).trim().split(/\s+/).map(Number)
+      const [rx, tx] = pending.slice(0, nl).trim().split(/\s+/).map(Number)
       pending = pending.slice(nl + 1)
       if (Number.isFinite(rx) && Number.isFinite(tx)) winNet = { rx, tx, wide: true, at: Date.now() }
-      winTemp = {
-        cpu: Number.isFinite(cpuT) && cpuT > 0 ? cpuT : null,
-        gpu: Number.isFinite(gpuT) && gpuT > 0 ? gpuT : null,
-      }
     }
   })
   winWatcher.on('exit', () => {
@@ -152,8 +174,9 @@ function watchWindowsNet() {
 process.on('exit', () => winWatcher?.kill())
 
 /** The latest temperatures, or null: see winTemp. Starts the reader if needed. */
-export function temperatures() {
-  if (WIN) watchWindowsNet()
+export async function temperatures() {
+  tempAt = 0
+  await refreshTemp()
   return winTemp
 }
 
@@ -421,7 +444,7 @@ export async function systemSnapshot() {
       /** Seconds since the machine started. */
       uptime: Math.round(os.uptime()),
       /** °C from LibreHardwareMonitor, or null when it is not running. */
-      temp: winTemp,
+      temp: (void refreshTemp(), winTemp),
     }
   } catch {
     return { ok: true, cpu: null, mem: null, disk: null, net: null, procs: [] }
