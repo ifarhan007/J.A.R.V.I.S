@@ -65,6 +65,7 @@
   width: min(64vh, calc(100vw - 2 * var(--col-w) - 7em));
   aspect-ratio: 1;
   transform: translate(-50%, -50%) scale(calc(0.95 + var(--lvl) * 0.1));
+  will-change: transform;
   pointer-events: none;
 }
 .dash-orb i {
@@ -73,9 +74,9 @@
   display: block;
 }
 
-/* The picture, as a mask over the phase colour. Two copies, split by a second
-   circular mask, so the globe in the middle and the rings around it can turn
-   at their own pace and in opposite directions. */
+/* The picture, as a mask over the phase colour, with a second circular mask
+   that keeps only the rings: the globe in the middle is drawn separately, so
+   it can turn about its own axis (see Globe in Focus.tsx). */
 .orb-globe {
   /* Lifted toward white: the lines are thin, and at the plain phase colour
      they sank into the dust behind them. */
@@ -91,19 +92,34 @@
     radial-gradient(circle closest-side, #000 0 47%, transparent 48%);
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
-  /* The globe turns slowly, one way; the rings turn the other. */
-  animation: orbTurn 75s linear infinite reverse;
 }
 .orb-globe-back {
   -webkit-mask:
     url('/reactor-globe.webp') center / contain no-repeat,
-    radial-gradient(circle closest-side, transparent 0 47%, #000 48%);
+    radial-gradient(circle closest-side, transparent 0 41.5%, #000 42.5%);
   mask:
     url('/reactor-globe.webp') center / contain no-repeat,
-    radial-gradient(circle closest-side, transparent 0 47%, #000 48%);
+    radial-gradient(circle closest-side, transparent 0 41.5%, #000 42.5%);
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
   animation: orbTurn 110s linear infinite;
+  /* Turned on its own layer, so the rotation never waits on the rest of the page. */
+  will-change: transform;
+}
+
+/* The globe: the picture's own, wrapped on a sphere and turning. Sized to sit
+   exactly where the picture's globe was. */
+.orb-spin {
+  position: absolute;
+  left: 29.85%;
+  top: 29.85%;
+  width: 40.3%;
+  height: 40.3%;
+  color: color-mix(in srgb, var(--accent) 50%, #fff);
+  opacity: calc(0.86 + var(--lvl) * 0.4);
+  transition: color 600ms ease;
+  /* No glow filter here: the globe is redrawn every frame, and a filter on it
+     would be recomputed every frame too. The halo behind it does the glowing. */
 }
 
 /* The halo behind it, and the hot point in the middle. Both swell with his voice. */
@@ -119,7 +135,7 @@
   transition: background 600ms ease;
 }
 .orb-core {
-  inset: 40% !important;
+  inset: 38% !important;
   border-radius: 50%;
   background: radial-gradient(
     circle,
@@ -128,7 +144,7 @@
     color-mix(in srgb, var(--accent) 45%, transparent) 38%,
     transparent 68%
   );
-  opacity: calc(0.15 + var(--lvl) * 1.3);
+  opacity: calc(0.6 + var(--lvl) * 1.1);
   transform: scale(calc(0.7 + var(--lvl) * 1.1));
   mix-blend-mode: screen;
 }
@@ -183,6 +199,7 @@
 
 @media (max-width: 980px), (max-aspect-ratio: 5 / 4) {
   .dash-rain { width: calc(100vw - 2 * var(--edge)) }
+  .dash-cmd { width: min(92vw, 34em) }
   .dash-orb { width: min(58vh, 84vw) }
   .dash-state { top: calc(var(--core-y) + min(29vh, 42vw) + 0.6em) }
 }
