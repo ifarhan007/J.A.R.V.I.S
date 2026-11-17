@@ -277,10 +277,20 @@ function PhoneBox() {
       <>
         <ol className="ph-steps">
           <li>On the phone, install Tailscale and sign in with the same account as this PC.</li>
-          <li>Open the J.A.R.V.I.S. app and enter this address:</li>
+          <li>
+            <b>Android:</b> open the J.A.R.V.I.S. app and enter this address.{' '}
+            <b>iPhone:</b> open it in Safari, then Share → Add to Home Screen, and open JARVIS from there.
+          </li>
         </ol>
         <div className="ph-big">{link.addresses[0] ?? '—'}</div>
         {link.addresses[1] && <div className="ph-alt">or {link.addresses.slice(1).join(' · ')}</div>}
+        {link.secure && link.secureReady === false && (
+          <p className="ph-note">
+            The secure address is not working yet: turn on HTTPS Certificates in the Tailscale admin console
+            (DNS page), then press Refresh. Until then, use the second address; talking on iPhone needs the
+            secure one.
+          </p>
+        )}
         <ol className="ph-steps" start={3}>
           <li>Then enter this code. It works once and expires in ten minutes.</li>
         </ol>

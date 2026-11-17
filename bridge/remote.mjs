@@ -16,7 +16,10 @@
  * What a paired phone can do:
  *   - talk to JARVIS (relayed to the bridge as an ordinary conversation),
  *   - browse, download and upload files on this PC,
- *   - the dashboard's PC controls (open, close, volume, power).
+ *   - the dashboard's PC controls (open, close, volume, power, media),
+ *   - read what the dashboard shows: temperatures, every process, the
+ *     weather, a diagnosis of the PC,
+ *   - hear JARVIS in George's voice, made on this PC.
  *
  * What it can never do is approve an administrator command. Those are answered
  * here with a refusal before they reach the phone: that approval belongs to
@@ -33,8 +36,12 @@ import { access, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promi
 import { basename, dirname, extname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocket, WebSocketServer } from 'ws'
+import { diagnose } from './diagnose.mjs'
+import { HOME_PLACE, weather } from './info.mjs'
+import { MEDIA_ACTIONS, media } from './media.mjs'
 import { PC_CONTROL, appIcon, appMenu, listWindows, pcAction } from './pc.mjs'
-import { systemSnapshot } from './system.mjs'
+import { allProcesses, systemSnapshot } from './system.mjs'
+import { loadVoice, speakWithVoice, voiceStatus } from './voice.mjs'
 
 export const REMOTE = process.env.JARVIS_REMOTE === '1'
 export const REMOTE_PORT = Number(process.env.JARVIS_REMOTE_PORT ?? 8790)
@@ -159,7 +166,10 @@ export async function remoteAddress() {
     // The name, never the number. Tailscale hands a connection to this
     // gateway only when it was addressed by the PC's name; the same request
     // sent to its 100.x address is answered "not found" by Tailscale itself.
-    return { installed: true, online, addresses: online && name ? [name] : [] }
+    // With the secure address on, that one first: an iPhone allows the
+    // microphone only on https.
+    const addresses = !online || !name ? [] : SECURE ? [`https://${name}`, name] : [name]
+    return { installed: true, online, addresses, secure: SECURE, secureReady: SECURE ? secureServing : false }
   } catch {
     return { installed: true, online: false, addresses: [] }
   }
@@ -173,8 +183,22 @@ export async function remoteAddress() {
  */
 export async function ensureServe() {
   const res = await tailscale(['serve', '--bg', '--http=80', `http://127.0.0.1:${REMOTE_PORT}`], 15000)
+  if (SECURE) {
+    // The secure address, for iPhones. Tailscale gets a certificate for this
+    // PC's name, which needs HTTPS turned on for the tailnet (Tailscale admin
+    // console, DNS page) and puts that name in public certificate logs — which
+    // is why it is a choice in Settings rather than always on. Still reachable
+    // only inside the person's own tailnet.
+    const secure = await tailscale(['serve', '--bg', '--https=443', `http://127.0.0.1:${REMOTE_PORT}`], 60000)
+    secureServing = Boolean(secure?.ok)
+    if (!secureServing) console.log('[jarvis] phone gateway: the secure address is not available — HTTPS may be off for this tailnet')
+  }
   return Boolean(res?.ok)
 }
+
+/** Whether to offer the phone link on https too (JARVIS_REMOTE_HTTPS=1). */
+const SECURE = process.env.JARVIS_REMOTE_HTTPS === '1'
+let secureServing = false
 
 /* ------------------------------------------------------------------ files */
 
@@ -529,6 +553,63 @@ async function handle(req, res, bridgePort) {
   if (req.method === 'GET' && path === '/api/windows') {
     const open = PC_CONTROL ? (await listWindows()).filter((w) => !w.self) : []
     return json(res, 200, { ok: true, windows: open.map((w) => ({ title: w.title, proc: w.proc })) })
+  }
+
+  /* -- what the dashboard shows, for the phone's Status tab ---------------- */
+
+  if (req.method === 'POST' && path === '/api/media') {
+    // Play, pause, skip: the same as the dashboard and his media tool, so
+    // under the same switch as the other PC controls.
+    if (!PC_CONTROL) return json(res, 403, { ok: false, message: 'PC control is switched off on this PC.' })
+    const body = await readJson(req)
+    const action = String(body?.action ?? '')
+    if (!MEDIA_ACTIONS.includes(action)) return json(res, 400, { ok: false, message: 'Unknown media action.' })
+    const result = await media(action)
+    return json(res, result.ok ? 200 : 400, result)
+  }
+
+  if (req.method === 'GET' && path === '/api/weather') {
+    const place = (url.searchParams.get('place') ?? '').slice(0, 80)
+    try {
+      return json(res, 200, { ok: true, place: place || HOME_PLACE(), report: await weather(place, 3) })
+    } catch {
+      return json(res, 502, { ok: false, message: 'The weather service did not answer.' })
+    }
+  }
+
+  if (req.method === 'GET' && path === '/api/diagnose') {
+    const report = await diagnose().catch(() => null)
+    if (!report) return json(res, 503, { ok: false, message: 'The diagnosis could not run on this PC.' })
+    return json(res, 200, { ok: true, ...report })
+  }
+
+  if (req.method === 'GET' && path === '/api/processes') {
+    const list = await allProcesses().catch(() => [])
+    return json(res, 200, { ok: true, processes: list })
+  }
+
+  // George's voice, made on this PC and sent as raw audio, so the phone
+  // sounds like JARVIS rather than like the phone.
+  if (req.method === 'GET' && path === '/api/voice/status') {
+    void loadVoice()
+    return json(res, 200, { ok: true, ...voiceStatus() })
+  }
+  if (req.method === 'POST' && path === '/api/voice') {
+    const body = await readJson(req)
+    const text = String(body?.text ?? '').trim()
+    if (!text) return json(res, 400, { ok: false, message: 'Nothing to say.' })
+    try {
+      const out = await speakWithVoice(text.slice(0, 600))
+      if (!out) return json(res, 503, { ok: false, message: voiceStatus().error || 'The voice is still loading.' })
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'x-sample-rate': String(out.rate),
+        'cache-control': 'no-store',
+      })
+      return res.end(Buffer.from(out.audio.buffer, out.audio.byteOffset, out.audio.byteLength))
+    } catch {
+      return json(res, 500, { ok: false, message: 'The voice failed.' })
+    }
   }
 
   void bridgePort

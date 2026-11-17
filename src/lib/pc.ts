@@ -34,6 +34,9 @@ export type PhoneLink = {
   online: boolean
   /** What to type into the phone app: this PC's private-network addresses. */
   addresses: string[]
+  /** Whether the secure (https) address was asked for, and whether Tailscale is serving it. */
+  secure?: boolean
+  secureReady?: boolean
   devices: { id: string; name: string; paired: number; seen: number }[]
   /** Present only after asking for a new pairing code. */
   code?: string

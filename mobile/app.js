@@ -122,7 +122,7 @@ function deviceName() {
 
 /* ------------------------------------------------------------------- tabs */
 
-const views = { chat: $('#v-chat'), files: $('#v-files'), control: $('#v-control') }
+const views = { chat: $('#v-chat'), status: $('#v-status'), files: $('#v-files'), control: $('#v-control') }
 let currentView = 'chat'
 
 function show(view) {
@@ -131,6 +131,7 @@ function show(view) {
   for (const b of $('#tabs').children) b.classList.toggle('on', b.dataset.view === view)
   if (view === 'files' && !filesLoaded) openFolder('')
   if (view === 'control') loadControl()
+  if (view === 'status') loadStatus()
 }
 $('#tabs').addEventListener('click', (e) => {
   const view = e.target.dataset?.view
@@ -211,9 +212,112 @@ function safeMarkup(html) {
 
 let speaking = false
 
+/*
+ * George: the PC makes the speech (bridge/voice.mjs) and sends it as raw
+ * samples, a sentence at a time, played here in order. If the PC's voice is
+ * not ready or a sentence fails, the phone's own voice says the rest.
+ */
+const GEORGE_KEY = 'jarvis.george'
+let georgeWanted = true
+try {
+  georgeWanted = localStorage.getItem(GEORGE_KEY) !== '0'
+} catch {
+  /* default on */
+}
+let georgeReady = false
+let audio = null // AudioContext, made on a tap so the phone lets it play
+let speechRun = 0
+let playing = [] // AudioBufferSourceNodes still queued
+
+function unlockAudio() {
+  const Ctx = window.AudioContext ?? window.webkitAudioContext
+  if (!Ctx) return
+  if (!audio) audio = new Ctx()
+  if (audio.state === 'suspended') audio.resume().catch(() => {})
+}
+document.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true })
+
+async function checkGeorge() {
+  const s = await api('/api/voice/status')
+  georgeReady = Boolean(s?.ready)
+  const note = $('#george-state')
+  if (note) {
+    note.textContent = s?.ready
+      ? 'Ready.'
+      : s?.loading
+        ? 'Loading on the PC — the first time takes a few minutes. The phone voice speaks meanwhile.'
+        : s?.error
+          ? `Not available on the PC: ${s.error}. The phone voice speaks instead.`
+          : 'Not loaded on the PC yet.'
+  }
+  return georgeReady
+}
+
+const sentences = (text) =>
+  String(text)
+    .replace(/\s+/g, ' ')
+    .match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g)
+    ?.map((s) => s.trim())
+    .filter(Boolean) ?? []
+
+async function sayWithGeorge(text, run) {
+  let at = 0
+  const parts = sentences(text)
+  for (let i = 0; i < parts.length; i++) {
+    if (run !== speechRun) return
+    let res
+    try {
+      res = await fetch('/api/voice', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ text: parts[i] }),
+      })
+    } catch {
+      res = null
+    }
+    if (run !== speechRun) return
+    if (!res?.ok || !audio) {
+      // The rest in the phone's own voice.
+      georgeReady = false
+      return phoneSpeak(parts.slice(i).join(' '))
+    }
+    const rate = Number(res.headers.get('x-sample-rate')) || 24000
+    const samples = new Float32Array(await res.arrayBuffer())
+    if (run !== speechRun || !samples.length) continue
+    const buf = audio.createBuffer(1, samples.length, rate)
+    buf.copyToChannel(samples, 0)
+    const src = audio.createBufferSource()
+    src.buffer = buf
+    src.connect(audio.destination)
+    at = Math.max(at, audio.currentTime + 0.02)
+    src.start(at)
+    at += buf.duration + 0.08
+    playing.push(src)
+    src.onended = () => {
+      playing = playing.filter((p) => p !== src)
+      if (!playing.length && run === speechRun) speaking = false
+    }
+  }
+}
+
+function phoneSpeak(said) {
+  if (native?.speak) {
+    native.speak(said)
+  } else if ('speechSynthesis' in window) {
+    const u = new SpeechSynthesisUtterance(said)
+    u.lang = 'en-GB'
+    speechSynthesis.cancel()
+    speechSynthesis.speak(u)
+  }
+}
+
 function speak(text) {
   const said = String(text ?? '').trim()
   if (!said) return
+  const run = ++speechRun
+  speaking = true
+  if (georgeWanted && georgeReady && audio) return void sayWithGeorge(said, run)
+  if (georgeWanted && !georgeReady) void checkGeorge()
   if (native?.speak) {
     native.speak(said)
   } else if ('speechSynthesis' in window) {
@@ -228,6 +332,15 @@ function speak(text) {
 function hush() {
   if (!speaking) return
   speaking = false
+  speechRun++
+  for (const p of playing) {
+    try {
+      p.stop()
+    } catch {
+      /* already over */
+    }
+  }
+  playing = []
   if (native?.stopSpeaking) native.stopSpeaking()
   else if ('speechSynthesis' in window) speechSynthesis.cancel()
 }
@@ -247,14 +360,29 @@ $('#mic').addEventListener('click', () => {
     return native.listen()
   }
   const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition
-  if (!Recognition) return toast('Voice input needs the J.A.R.V.I.S. app. You can type instead.', true)
+  // A browser only lends the microphone to a secure (https) page.
+  if (!window.isSecureContext) {
+    return toast('Talking needs the secure address: set JARVIS_REMOTE_HTTPS=1 on the PC. You can type meanwhile.', true)
+  }
+  if (!Recognition) return toast('This browser cannot listen. You can type instead.', true)
   const rec = new Recognition()
   rec.lang = 'en-GB'
   rec.onresult = (e) => window.jarvisHeard(e.results[0][0].transcript)
   rec.onend = window.jarvisListenEnded
-  rec.onerror = window.jarvisListenEnded
+  rec.onerror = (e) => {
+    window.jarvisListenEnded()
+    // Most often the microphone permission, or Siri & Dictation being off on an iPhone.
+    if (e?.error === 'not-allowed' || e?.error === 'service-not-allowed') {
+      toast('The phone would not lend the microphone. Allow it for this page, and on iPhone turn on Dictation (Settings → General → Keyboard).', true)
+    }
+  }
   $('#mic').dataset.live = '1'
-  rec.start()
+  try {
+    rec.start()
+  } catch {
+    window.jarvisListenEnded()
+    toast('Listening could not start. You can type instead.', true)
+  }
 })
 
 /* ------------------------------------------------------------------- chat */
@@ -418,12 +546,15 @@ async function pollSystem() {
   const s = await api('/api/system')
   const host = $('#gauges')
   if (!s || s.ok === false) return host.replaceChildren()
-  const item = (label, value) => {
+  const item = (label, value, unit = '%') => {
     const span = el('span', null, `${label} `)
-    span.append(el('b', null, value == null ? '—' : `${Math.round(value)}%`))
+    span.append(el('b', null, value == null ? '—' : `${Math.round(value)}${unit}`))
     return span
   }
-  host.replaceChildren(item('CPU', s.cpu), item('RAM', s.mem), item('Disk', s.disk))
+  const items = [item('CPU', s.cpu), item('RAM', s.mem), item('Disk', s.disk)]
+  if (s.temp?.cpu != null) items.push(item('Temp', s.temp.cpu, '°C'))
+  host.replaceChildren(...items)
+  if (currentView === 'status') drawMeters(s)
 }
 
 /* ------------------------------------------------------------------ files */
@@ -675,6 +806,260 @@ async function loadControl() {
   drawApps()
 }
 
+/* ----------------------------------------------------------------- status */
+
+const mb = (n) => (n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${n} MB`)
+const level = (v, warn, bad) => (v == null ? '' : v >= bad ? 'bad' : v >= warn ? 'warn' : '')
+
+function meter(label, text, pct, lvl) {
+  const box = el('div', 'meter')
+  box.append(el('small', null, label), el('b', null, text), el('i'))
+  box.style.setProperty('--p', `${Math.max(0, Math.min(100, pct ?? 0))}%`)
+  if (lvl) box.dataset.level = lvl
+  return box
+}
+
+function drawMeters(s) {
+  const pct = (v) => (v == null ? '—' : `${Math.round(v)}%`)
+  const deg = (v) => (v == null ? '—' : `${Math.round(v)}°C`)
+  const up = s.uptime ? `${Math.floor(s.uptime / 86400)}d ${Math.floor((s.uptime % 86400) / 3600)}h` : '—'
+  const items = [
+    meter('CPU', pct(s.cpu), s.cpu, level(s.cpu, 75, 92)),
+    meter('Memory', pct(s.mem), s.mem, level(s.mem, 80, 92)),
+    meter('Disk', pct(s.disk), s.disk, level(s.disk, 85, 95)),
+    meter('CPU temp', deg(s.temp?.cpu), s.temp?.cpu, level(s.temp?.cpu, 80, 90)),
+    meter('GPU temp', deg(s.temp?.gpu), s.temp?.gpu, level(s.temp?.gpu, 80, 90)),
+    meter('Free RAM', s.memFree != null ? mb(s.memFree) : '—', s.memTotal ? (100 * s.memFree) / s.memTotal : 0),
+  ]
+  if (s.net) {
+    // Bytes per second from the PC.
+    const rate = (v) =>
+      v == null ? '—' : v >= 1048576 ? `${(v / 1048576).toFixed(1)} MB/s` : v >= 1024 ? `${Math.round(v / 1024)} KB/s` : `${v} B/s`
+    items.push(meter('Download', rate(s.net.down), 0), meter('Upload', rate(s.net.up), 0))
+  }
+  items.push(meter('Up for', up, 0))
+  $('#meters').replaceChildren(...items)
+  drawProcs(s.procs ?? [])
+}
+
+function drawProcs(list) {
+  const host = $('#procs')
+  host.replaceChildren()
+  if (!list.length) return host.append(el('div', 'empty', 'Reading processes…'))
+  for (const p of list.slice(0, 8)) {
+    const row = el('div', 'row')
+    const share = p.cpu != null ? `${Math.round(p.cpu)}% · ` : ''
+    row.append(el('span', 'glyph', '◆'), el('span', 'name', p.name ?? p.image ?? '?'), el('span', 'meta', `${share}${p.mb != null ? mb(p.mb) : ''}`))
+    host.append(row)
+  }
+}
+
+async function allProcs() {
+  const body = el('div')
+  const bar = el('div', 'procs-filter')
+  const search = el('input', 'search')
+  search.type = 'search'
+  search.placeholder = 'Search processes'
+  search.style.marginBottom = '0'
+  const bgLabel = el('label', 'switch')
+  const bg = el('input')
+  bg.type = 'checkbox'
+  bgLabel.append(bg, el('span', null, 'Windows'))
+  bar.append(search, bgLabel)
+  const list = el('div')
+  body.append(bar, list)
+  openSheet('All processes', body)
+  list.append(el('div', 'empty', 'Reading every process…'))
+  const res = await api('/api/processes')
+  const all = res.processes ?? []
+  const draw = () => {
+    const q = search.value.trim().toLowerCase()
+    const shown = all.filter((p) => (bg.checked || !p.background) && (!q || `${p.name} ${p.image}`.toLowerCase().includes(q)))
+    list.replaceChildren()
+    if (!shown.length) return list.append(el('div', 'empty', 'Nothing matches.'))
+    for (const p of shown) {
+      const row = el('div', 'row')
+      row.append(
+        el('span', 'glyph', String(p.count)),
+        el('span', 'name', p.name),
+        el('span', 'meta', mb(p.mb)),
+      )
+      list.append(row)
+    }
+  }
+  search.addEventListener('input', draw)
+  bg.addEventListener('change', draw)
+  draw()
+}
+$('#proc-all').addEventListener('click', allProcs)
+
+async function nowPlaying() {
+  const res = await post('/api/media', { action: 'now_playing' })
+  $('#np-text').textContent = res.message ?? (res.ok ? '—' : 'Media control is not available.')
+}
+$('#np-refresh').addEventListener('click', nowPlaying)
+for (const b of document.querySelectorAll('[data-media]')) {
+  b.addEventListener('click', async () => {
+    const res = await post('/api/media', { action: b.dataset.media })
+    if (!res.ok) toast(res.message ?? 'That did not work.', true)
+    else $('#np-text').textContent = res.message
+    setTimeout(nowPlaying, 1200)
+  })
+}
+
+const WX_KEY = 'jarvis.weather'
+async function loadWeather() {
+  const place = $('#wx-place').value.trim()
+  try {
+    localStorage.setItem(WX_KEY, place)
+  } catch {
+    /* fine */
+  }
+  $('#wx').textContent = 'Asking the weather service…'
+  const res = await api(`/api/weather?place=${encodeURIComponent(place)}`)
+  $('#wx').textContent = res.ok ? res.report : (res.message ?? 'The weather could not be read.')
+}
+$('#wx-form').addEventListener('submit', (e) => {
+  e.preventDefault()
+  loadWeather()
+})
+$('#wx-refresh').addEventListener('click', loadWeather)
+try {
+  $('#wx-place').value = localStorage.getItem(WX_KEY) ?? ''
+} catch {
+  /* empty */
+}
+
+async function runDiagnosis() {
+  const body = el('div', 'diag')
+  body.append(el('div', 'empty', 'Checking disks, memory, network, security, updates and crashes… this takes a few seconds.'))
+  openSheet('Diagnosis', body)
+  const r = await api('/api/diagnose')
+  if (!r.ok) return body.replaceChildren(el('div', 'empty', r.message ?? 'The diagnosis could not run.'))
+  body.replaceChildren(
+    el('p', 'head', r.headline),
+    el('p', 'hint', `${r.counts.ok} fine · ${r.counts.warn} to look at · ${r.counts.bad} problems · ${r.counts.unavailable} unavailable`),
+  )
+  for (const c of r.checks) {
+    const box = el('div', 'chk')
+    box.dataset.s = c.status
+    box.append(el('b', null, c.title), el('span', null, c.detail ? `${c.summary} — ${c.detail}` : c.summary))
+    body.append(box)
+  }
+}
+$('#diag-btn').addEventListener('click', runDiagnosis)
+
+/* World clocks: this phone's own, then the ones chosen, kept on the phone. */
+const ZONES = (window.JARVIS_ZONES ?? []).filter(([, , zone]) => {
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: zone })
+    return true
+  } catch {
+    return false
+  }
+})
+const CLOCK_KEY = 'jarvis.clocks'
+let clocks = ['London|Europe/London', 'New York|America/New_York', 'Tokyo|Asia/Tokyo']
+try {
+  const saved = JSON.parse(localStorage.getItem(CLOCK_KEY) ?? 'null')
+  if (Array.isArray(saved)) clocks = saved
+} catch {
+  /* defaults */
+}
+const saveClocks = () => {
+  try {
+    localStorage.setItem(CLOCK_KEY, JSON.stringify(clocks))
+  } catch {
+    /* this visit only */
+  }
+}
+
+function drawClocks() {
+  const host = $('#clocks')
+  const now = new Date()
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const card = (label, zone, removable) => {
+    const box = el('div', removable ? 'clock' : 'clock here')
+    const time = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit' }).format(now)
+    const day = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(now)
+    box.append(el('small', null, label), el('b', null, time), el('span', null, day))
+    if (removable) {
+      const x = el('button', null, '×')
+      x.type = 'button'
+      x.setAttribute('aria-label', `Remove ${label}`)
+      x.addEventListener('click', () => {
+        clocks = clocks.filter((c) => c !== `${label}|${zone}`)
+        saveClocks()
+        drawClocks()
+      })
+      box.append(x)
+    }
+    return box
+  }
+  const cards = [card('Current time', here, false)]
+  for (const c of clocks) {
+    const [label, zone] = c.split('|')
+    try {
+      cards.push(card(label, zone, true))
+    } catch {
+      /* a zone this phone does not know */
+    }
+  }
+  host.replaceChildren(...cards)
+}
+
+$('#tz-search').addEventListener('input', () => {
+  const q = $('#tz-search').value.trim().toLowerCase()
+  const host = $('#tz-results')
+  host.replaceChildren()
+  if (!q) return
+  const hits = ZONES.filter(([country, city]) => `${country} ${city}`.toLowerCase().includes(q)).slice(0, 12)
+  if (!hits.length) return host.append(el('div', 'empty', 'No country or city by that name.'))
+  for (const [country, city, zone] of hits) {
+    const row = el('button', 'row')
+    row.type = 'button'
+    const time = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit' }).format(new Date())
+    row.append(el('span', 'glyph', '+'), el('span', 'name', `${city}, ${country}`), el('span', 'meta', time))
+    row.addEventListener('click', () => {
+      const key = `${city}|${zone}`
+      if (!clocks.includes(key)) clocks.push(key)
+      saveClocks()
+      $('#tz-search').value = ''
+      host.replaceChildren()
+      drawClocks()
+    })
+    host.append(row)
+  }
+})
+
+$('#george').checked = georgeWanted
+$('#george').addEventListener('change', (e) => {
+  georgeWanted = e.target.checked
+  try {
+    localStorage.setItem(GEORGE_KEY, georgeWanted ? '1' : '0')
+  } catch {
+    /* this visit only */
+  }
+  if (georgeWanted) {
+    unlockAudio()
+    checkGeorge()
+  }
+})
+
+let statusLoaded = false
+function loadStatus() {
+  drawClocks()
+  pollSystem()
+  checkGeorge()
+  if (statusLoaded) return
+  statusLoaded = true
+  nowPlaying()
+  loadWeather()
+}
+setInterval(() => {
+  if (currentView === 'status' && !document.hidden) drawClocks()
+}, 15000)
+
 /* ------------------------------------------------------------------ start */
 
 async function start() {
@@ -693,6 +1078,7 @@ async function start() {
   buildTiles()
   connect()
   pollSystem()
+  if (georgeWanted) checkGeorge()
 }
 
 setInterval(pollSystem, 5000)

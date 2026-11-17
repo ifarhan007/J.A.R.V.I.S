@@ -7,6 +7,14 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https:; connect-src 'self' ws: wss:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'">
   <title>J.A.R.V.I.S.</title>
   <link rel="icon" type="image/png" href="icon.png">
+  <!-- Installable: on iPhone, Safari → Share → Add to Home Screen; on Android,
+       Chrome's "Install app". It then opens full screen, with its own icon. -->
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="JARVIS">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -70,8 +78,43 @@
       <div class="apps" id="apps"></div>
     </div>
 
+    <!-- Status: what the dashboard shows, for one thumb -->
+    <div class="view" id="v-status" hidden>
+      <h2>System <button type="button" class="mini" id="diag-btn">Diagnose</button></h2>
+      <div class="meters" id="meters"></div>
+
+      <h2>Now playing <button type="button" class="mini" id="np-refresh">Refresh</button></h2>
+      <div class="card np">
+        <p id="np-text">—</p>
+        <div class="np-keys">
+          <button type="button" class="tile" data-media="previous" aria-label="Previous">⏮</button>
+          <button type="button" class="tile" data-media="play_pause" aria-label="Play or pause">⏯</button>
+          <button type="button" class="tile" data-media="next" aria-label="Next">⏭</button>
+        </div>
+      </div>
+
+      <h2>Weather <button type="button" class="mini" id="wx-refresh">Refresh</button></h2>
+      <form class="inline" id="wx-form">
+        <input id="wx-place" class="search" type="search" placeholder="Home, or any town" aria-label="Place">
+      </form>
+      <div class="card plain-text" id="wx">—</div>
+
+      <h2>World clocks</h2>
+      <div class="clocks" id="clocks"></div>
+      <input id="tz-search" class="search" type="search" placeholder="Add a country or city" aria-label="Add a clock">
+      <div class="list short" id="tz-results"></div>
+
+      <h2>Processes <button type="button" class="mini" id="proc-all">View all</button></h2>
+      <div class="list short" id="procs"></div>
+
+      <h2>Voice</h2>
+      <label class="switch"><input type="checkbox" id="george"><span>Answer in George's voice, made on the PC</span></label>
+      <p class="hint" id="george-state"></p>
+    </div>
+
     <nav class="tabs" id="tabs">
       <button type="button" data-view="chat" class="on">Assistant</button>
+      <button type="button" data-view="status">Status</button>
       <button type="button" data-view="files">Files</button>
       <button type="button" data-view="control">Control</button>
     </nav>
@@ -86,6 +129,7 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
+  <script src="zones.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

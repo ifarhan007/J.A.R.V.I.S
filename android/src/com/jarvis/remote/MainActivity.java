@@ -84,6 +84,9 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSupportMultipleWindows(false);
+        // George's voice is played by the page once an answer arrives, which
+        // is after the tap that asked, not during it.
+        s.setMediaPlaybackRequiresUserGesture(false);
 
         web.addJavascriptInterface(new Helper(), "Android");
 

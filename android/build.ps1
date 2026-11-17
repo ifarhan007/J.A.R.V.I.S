@@ -39,7 +39,7 @@ Run 'aapt2 compile' { & "$bt\aapt2.exe" compile --dir "$here\res" -o "$out\res.z
 Run 'aapt2 link' {
   & "$bt\aapt2.exe" link -o "$out\base.apk" -I $androidJar --manifest "$here\AndroidManifest.xml" `
     -A "$here\assets" --java "$out\gen" --min-sdk-version 29 --target-sdk-version 34 `
-    --version-code 1 --version-name 1.0 "$out\res.zip"
+    --version-code 2 --version-name 1.1 "$out\res.zip"
 }
 
 # 2. The code.

@@ -235,9 +235,51 @@ svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1
 .app .ic img { width: 28px; height: 28px }
 .app span { width: 100%; font-size: 10.5px; line-height: 1.2; text-align: center; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }
 
+/* -------------------------------------------------------------- status */
+
+#v-status { overflow-y: auto; padding: 4px 14px 16px; display: block }
+#v-status h2 { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 9px; font-size: 12px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--dash) }
+.card { border: 1px solid var(--line); border-radius: 8px; background: linear-gradient(180deg, var(--soft), transparent); padding: 11px 13px }
+.plain-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; color: var(--hi) }
+.np p { margin: 0 0 10px; color: var(--hi); overflow-wrap: anywhere }
+.np-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px }
+.np-keys .tile { height: 48px; font-size: 20px; letter-spacing: 0 }
+
+.meters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px }
+.meter { min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(0, 0, 0, 0.35) }
+.meter small { display: block; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--hi); opacity: 0.75 }
+.meter b { display: block; margin: 2px 0 6px; font-size: 19px; font-weight: 600; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.meter i { display: block; height: 3px; border-radius: 2px; background: var(--soft); overflow: hidden }
+.meter i::after { content: ''; display: block; height: 100%; width: var(--p, 0%); background: var(--dash); box-shadow: 0 0 8px var(--glow) }
+.meter[data-level='warn'] b { color: var(--warn) }
+.meter[data-level='bad'] b { color: var(--bad) }
+
+.inline { margin: 0 }
+.clocks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px }
+.clock { position: relative; min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(0, 0, 0, 0.35); text-align: left }
+.clock small { display: block; font-size: 10.5px; letter-spacing: 0.08em; color: var(--hi); opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 18px }
+.clock b { display: block; font: 600 20px ui-monospace, Consolas, monospace; color: #fff }
+.clock span { font-size: 10.5px; color: var(--hi); opacity: 0.6 }
+.clock.here { border-color: var(--dash); box-shadow: inset 0 0 14px var(--soft) }
+.clock button { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border: 0; background: none; color: var(--hi); opacity: 0.6; font-size: 15px; line-height: 1 }
+
+.switch { display: flex; align-items: center; gap: 10px; color: var(--hi) }
+.switch input { width: 20px; height: 20px; accent-color: var(--dash) }
+.hint { margin: 6px 0 0; font-size: 12px; color: var(--hi); opacity: 0.65 }
+
+.diag { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px }
+.diag .chk { min-width: 0; overflow-wrap: anywhere; padding: 8px 10px; border: 1px solid var(--soft); border-left: 3px solid var(--ok); border-radius: 6px }
+.diag .chk[data-s='warn'] { border-left-color: var(--warn) }
+.diag .chk[data-s='bad'] { border-left-color: var(--bad) }
+.diag .chk[data-s='unavailable'] { border-left-color: rgba(201, 238, 255, 0.3); opacity: 0.7 }
+.diag .chk b { display: block; font-size: 13px }
+.diag .chk span { font-size: 12.5px; color: var(--hi); opacity: 0.85 }
+.diag .head { margin: 0 0 4px; font-size: 15px; color: #fff }
+.procs-filter { display: flex; gap: 8px; margin-bottom: 10px; align-items: center }
+
 /* ---------------------------------------------------------------- tabs */
 
-.tabs { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); background: rgba(1, 8, 17, 0.96) }
+.tabs { flex: none; display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); background: rgba(1, 8, 17, 0.96) }
 .tabs button { height: 52px; border: 0; border-top: 2px solid transparent; background: none; color: var(--hi); opacity: 0.6; font-size: 11.5px; letter-spacing: 0.18em; text-transform: uppercase }
 .tabs button.on { opacity: 1; color: var(--dash); border-top-color: var(--dash); text-shadow: 0 0 12px var(--glow) }
 
@@ -260,7 +302,7 @@ svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1
 .sheet-card header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 10px 18px; border-bottom: 1px solid var(--soft); font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--dash) }
 .sheet-card header span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .sheet-card header button { flex: none; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 7px; background: var(--soft); font-size: 20px; line-height: 1; color: var(--dash) }
-.sheet-body { overflow: auto; padding: 14px 18px 20px; -webkit-user-select: text; user-select: text }
+.sheet-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 14px 18px 20px; -webkit-user-select: text; user-select: text }
 .sheet-body h3, .sheet-body h4 { margin: 1.1em 0 0.4em; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dash) }
 .sheet-body h3:first-child, .sheet-body h4:first-child { margin-top: 0 }
 .sheet-body p { margin: 0 0 0.8em }
