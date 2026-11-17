@@ -74,52 +74,33 @@
   display: block;
 }
 
-/* The picture, as a mask over the phase colour, with a second circular mask
-   that keeps only the rings: the globe in the middle is drawn separately, so
+/* The picture itself, in its own colours, with the middle cut out: the rings
+   and the light around them. The globe in the middle is drawn separately so
    it can turn about its own axis (see Globe in Focus.tsx). */
 .orb-globe {
-  /* Lifted toward white: the lines are thin, and at the plain phase colour
-     they sank into the dust behind them. */
-  background: color-mix(in srgb, var(--accent) 52%, #fff);
-  opacity: calc(0.82 + var(--lvl) * 0.5);
-  transition: background 600ms ease;
-  filter: drop-shadow(0 0 0.5em color-mix(in srgb, var(--accent) 70%, transparent));
-  -webkit-mask:
-    url('/reactor-globe.webp') center / contain no-repeat,
-    radial-gradient(circle closest-side, #000 0 47%, transparent 48%);
-  mask:
-    url('/reactor-globe.webp') center / contain no-repeat,
-    radial-gradient(circle closest-side, #000 0 47%, transparent 48%);
-  -webkit-mask-composite: source-in;
-  mask-composite: intersect;
+  background: url('/reactor-globe.webp') center / contain no-repeat;
+  opacity: calc(0.95 + var(--lvl) * 0.3);
+  -webkit-mask: radial-gradient(circle closest-side, transparent 0 40.2%, #000 40.6%);
+  mask: radial-gradient(circle closest-side, transparent 0 40.2%, #000 40.6%);
 }
 .orb-globe-back {
-  -webkit-mask:
-    url('/reactor-globe.webp') center / contain no-repeat,
-    radial-gradient(circle closest-side, transparent 0 41.5%, #000 42.5%);
-  mask:
-    url('/reactor-globe.webp') center / contain no-repeat,
-    radial-gradient(circle closest-side, transparent 0 41.5%, #000 42.5%);
-  -webkit-mask-composite: source-in;
-  mask-composite: intersect;
   animation: orbTurn 110s linear infinite;
   /* Turned on its own layer, so the rotation never waits on the rest of the page. */
   will-change: transform;
 }
 
 /* The globe: the picture's own, wrapped on a sphere and turning. Sized to sit
-   exactly where the picture's globe was. */
+   exactly where the picture's globe is, in the picture's own blue. */
 .orb-spin {
   position: absolute;
   left: 29.85%;
   top: 29.85%;
   width: 40.3%;
   height: 40.3%;
-  color: color-mix(in srgb, var(--accent) 50%, #fff);
-  opacity: calc(0.86 + var(--lvl) * 0.4);
-  transition: color 600ms ease;
+  color: rgb(100 212 253);
+  opacity: calc(0.95 + var(--lvl) * 0.3);
   /* No glow filter here: the globe is redrawn every frame, and a filter on it
-     would be recomputed every frame too. The halo behind it does the glowing. */
+     would be recomputed every frame too. Its glow is part of the picture. */
 }
 
 /* The halo behind it, and the hot point in the middle. Both swell with his voice. */
@@ -131,7 +112,7 @@
     color-mix(in srgb, var(--accent) 10%, transparent) 38%,
     transparent 62%
   );
-  opacity: calc(0.4 + var(--lvl) * 0.9);
+  opacity: calc(0.15 + var(--lvl) * 0.8);
   transition: background 600ms ease;
 }
 .orb-core {
@@ -144,7 +125,7 @@
     color-mix(in srgb, var(--accent) 45%, transparent) 38%,
     transparent 68%
   );
-  opacity: calc(0.6 + var(--lvl) * 1.1);
+  opacity: calc(var(--lvl) * 1.1);
   transform: scale(calc(0.7 + var(--lvl) * 1.1));
   mix-blend-mode: screen;
 }

@@ -62,8 +62,11 @@ const TURN_S = 44
 const TW = 1024
 const TH = 512
 
-/** The picture's globe, peeled off and laid flat as a map: one byte of brightness per texel. */
-function unwrap(img: HTMLImageElement): Uint8Array {
+/**
+ * The picture's globe, peeled off and laid flat as a map (one byte of
+ * brightness per texel), and the still light that sits over it.
+ */
+function unwrap(img: HTMLImageElement): { tex: Uint8Array; glow: (u: number, v: number) => number } {
   const S = 900
   const off = document.createElement('canvas')
   off.width = off.height = S
@@ -97,68 +100,21 @@ function unwrap(img: HTMLImageElement): Uint8Array {
       }
     }
   }
+  // The picture is two things laid over each other: the marks on the globe
+  // (its points of light and grid lines, already dimmed in the file) and the
+  // soft light around and inside it. The marks turn with the globe; the light
+  // stays where the picture has it, which is what keeps this looking like the
+  // picture rather than a ball with a blob swinging round it.
+  const GLOW = 0.9
   const marks = new Float32Array(S * S)
-  for (let i = 0; i < marks.length; i++) marks[i] = Math.max(0, Math.min(255, (a[i] - blur[i] * 0.92) * 1.7))
+  for (let i = 0; i < marks.length; i++) marks[i] = Math.max(0, Math.min(255, a[i] - blur[i] * GLOW))
 
-  // Only the points of light, not the grid. The picture's latitude and
-  // longitude lines are long and joined to each other; the points are small
-  // and on their own. So every connected patch of marks is measured, and any
-  // patch longer than a dot is dropped. A dot that happens to sit on a line
-  // goes with it, which is a fair price for a clean surface.
-  const DOT = 8
-  const keep = new Uint8Array(S * S)
-  const seen = new Uint8Array(S * S)
-  const stack: number[] = []
-  const patch: number[] = []
-  for (let start = 0; start < marks.length; start++) {
-    if (seen[start] || marks[start] < 30) continue
-    seen[start] = 1
-    stack.push(start)
-    patch.length = 0
-    let x0 = S, x1 = 0, y0 = S, y1 = 0
-    while (stack.length) {
-      const i = stack.pop()!
-      patch.push(i)
-      const x = i % S
-      const y = (i - x) / S
-      if (x < x0) x0 = x
-      if (x > x1) x1 = x
-      if (y < y0) y0 = y
-      if (y > y1) y1 = y
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const nx = x + dx
-          const ny = y + dy
-          if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue
-          const n = ny * S + nx
-          if (!seen[n] && marks[n] >= 30) {
-            seen[n] = 1
-            stack.push(n)
-          }
-        }
-      }
-    }
-    if (x1 - x0 <= DOT && y1 - y0 <= DOT) for (const i of patch) keep[i] = 1
-  }
-  // Keep each dot's soft edge too, not just its bright core.
-  const near = (i: number) => {
-    const x = i % S
-    const y = (i - x) / S
-    for (let dy = -1; dy <= 1; dy++)
-      for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx
-        const ny = y + dy
-        if (nx >= 0 && ny >= 0 && nx < S && ny < S && keep[ny * S + nx]) return true
-      }
-    return false
-  }
-
-  const mark = (x: number, y: number) => {
+  const pick = (src: Float32Array, x: number, y: number) => {
     const xi = Math.min(S - 1, Math.max(0, Math.round(x)))
     const yi = Math.min(S - 1, Math.max(0, Math.round(y)))
-    const i = yi * S + xi
-    return near(i) ? marks[i] : 0
+    return src[yi * S + xi]
   }
+  const mark = (x: number, y: number) => pick(marks, x, y)
 
   const tex = new Uint8Array(TW * TH)
   const R = GLOBE_R * (S / 2)
@@ -180,7 +136,9 @@ function unwrap(img: HTMLImageElement): Uint8Array {
       tex[ty * TW + tx] = sz > 0.02 ? mark(S / 2 + x * R, S / 2 - sy * R) : 0
     }
   }
-  return tex
+  /** The still light at a point of the disc, u and v from -1 to 1. */
+  const glow = (u: number, v: number) => Math.min(255, pick(blur, S / 2 + u * R, S / 2 - v * R) * GLOW)
+  return { tex, glow }
 }
 
 /** "rgb(1, 2, 3)" or "color(srgb 0.1 0.2 0.3)" to bytes. */
@@ -208,9 +166,14 @@ function Globe() {
 
     let gone = false
     let tex: Uint8Array | null = null
+    let glowAt: ((u: number, v: number) => number) | null = null
     const img = new Image()
     img.onload = () => {
-      if (!gone) tex = unwrap(img)
+      if (gone) return
+      const u = unwrap(img)
+      tex = u.tex
+      glowAt = u.glow
+      fit()
     }
     img.src = '/reactor-globe.webp'
 
@@ -221,6 +184,8 @@ function Globe() {
     let where = new Uint32Array(0)
     let column = new Float32Array(0)
     let row = new Uint32Array(0)
+    /** The picture's still light at each pixel of the disc. */
+    let light = new Uint8Array(0)
     let out: ImageData | null = null
     let painted = ''
     const fit = () => {
@@ -232,6 +197,7 @@ function Globe() {
       where = new Uint32Array(size * size)
       column = new Float32Array(size * size)
       row = new Uint32Array(size * size)
+      light = new Uint8Array(size * size)
       count = 0
       const sinT = Math.sin(TILT)
       const cosT = Math.cos(TILT)
@@ -247,6 +213,7 @@ function Globe() {
           where[count] = (py * size + px) * 4
           column[count] = (Math.atan2(u, gz) / TAU + 0.5) * TW
           row[count] = Math.min(TH - 1, Math.floor((Math.asin(Math.max(-1, Math.min(1, gy))) / Math.PI + 0.5) * TH)) * TW
+          light[count] = glowAt ? glowAt(u, v) : 0
           count++
         }
       }
@@ -269,8 +236,9 @@ function Globe() {
       const { phase } = useStore.getState()
       const want = phase === 'thinking' || phase === 'tooling' ? 2.2 : 1
       speed += (want - speed) * Math.min(1, dt * 1.5)
-      if (!still) turned += (dt / TURN_S) * TW * speed
-      turned %= TW
+      // Clockwise seen from above: the near side moves from right to left.
+      if (!still) turned -= (dt / TURN_S) * TW * speed
+      turned = ((turned % TW) + TW) % TW
 
       const data = out.data
       // The colour follows the phase. Re-read now and then, and only repainted when it moves.
@@ -295,7 +263,8 @@ function Globe() {
         const base = row[i]
         const a0 = tex[base + (t0 >= TW ? t0 - TW : t0)]
         const a1 = tex[base + (t0 + 1 >= TW ? t0 + 1 - TW : t0 + 1)]
-        data[where[i] + 3] = a0 + (a1 - a0) * f
+        const v = light[i] + a0 + (a1 - a0) * f
+        data[where[i] + 3] = v > 255 ? 255 : v
       }
       ctx.putImageData(out, 0, 0)
     }
