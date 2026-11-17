@@ -106,39 +106,65 @@ function unwrap(img: HTMLImageElement): { tex: Uint8Array; glow: (u: number, v: 
   // stays where the picture has it, which is what keeps this looking like the
   // picture rather than a ball with a blob swinging round it.
   const GLOW = 0.9
-  const marks = new Float32Array(S * S)
-  for (let i = 0; i < marks.length; i++) marks[i] = Math.max(0, Math.min(255, a[i] - blur[i] * GLOW))
-
   const pick = (src: Float32Array, x: number, y: number) => {
     const xi = Math.min(S - 1, Math.max(0, Math.round(x)))
     const yi = Math.min(S - 1, Math.max(0, Math.round(y)))
     return src[yi * S + xi]
   }
-  const mark = (x: number, y: number) => pick(marks, x, y)
-
-  const tex = new Uint8Array(TW * TH)
   const R = GLOBE_R * (S / 2)
-  const sinT = Math.sin(TILT)
-  const cosT = Math.cos(TILT)
+  return { tex: surface(), glow: (u: number, v: number) => Math.min(255, pick(blur, S / 2 + u * R, S / 2 - v * R) * GLOW) }
+}
+
+/**
+ * The globe's surface, made rather than peeled off the picture, in the
+ * picture's style: faint grid lines and rows of small points of light.
+ *
+ * Peeling it off the picture only ever gave the near half, so the far half
+ * had to be its mirror image, and where the two met every mark was doubled
+ * into a V. Made like this it is even all the way round, with no join: every
+ * size is measured on the sphere itself, so a dot near the pole is the same
+ * size, and as far from its neighbours, as one on the equator.
+ */
+function surface(): Uint8Array {
+  const tex = new Uint8Array(TW * TH)
+  /** Grid every 30 degrees, like the picture's. */
+  const GRID = Math.PI / 6
+  /** Rows of points every 7.5 degrees, points along each row about as far apart. */
+  const ROW = Math.PI / 24
+  /** Sizes on the sphere, in radians: the line half-width, the point radius, and the soft edge. */
+  const LINE = 0.0045
+  const DOT = 0.0105
+  const SOFT = 0.006
+  const LINE_A = 70
+  const DOT_A = 235
+  const edge = (d: number, r: number) => Math.max(0, Math.min(1, (r - d) / SOFT + 0.5))
+
   for (let ty = 0; ty < TH; ty++) {
     const lat = ((ty + 0.5) / TH) * Math.PI - Math.PI / 2
+    const cl = Math.cos(lat)
+    // The nearest row of points, and how many points fit round it.
+    const band = Math.round(lat / ROW)
+    const bandLat = band * ROW
+    const perRow = Math.max(1, Math.round((TAU * Math.cos(bandLat)) / ROW))
+    const step = TAU / perRow
+    // Alternate rows are offset by half a step, as in the picture.
+    const shift = band % 2 ? step / 2 : 0
     for (let tx = 0; tx < TW; tx++) {
-      let lon = ((tx + 0.5) / TW) * TAU - Math.PI
-      // Only the near half was ever photographed. The far half is its mirror
-      // image, so the map goes all the way round and the marks meet cleanly
-      // where the two halves join instead of breaking at a seam.
-      if (Math.abs(lon) > Math.PI / 2) lon = Math.sign(lon) * Math.PI - lon
-      const x = Math.cos(lat) * Math.sin(lon)
-      const y = Math.sin(lat)
-      const z = Math.cos(lat) * Math.cos(lon)
-      const sy = y * cosT - z * sinT
-      const sz = y * sinT + z * cosT
-      tex[ty * TW + tx] = sz > 0.02 ? mark(S / 2 + x * R, S / 2 - sy * R) : 0
+      const lon = ((tx + 0.5) / TW) * TAU
+      // Grid: distance along the surface to the nearest meridian and parallel.
+      const dm = Math.abs(lon - Math.round(lon / GRID) * GRID) * cl
+      const dp = Math.abs(lat - Math.round(lat / GRID) * GRID)
+      // The parallels stop short of the poles, where they would pile up.
+      const line = Math.max(Math.abs(lat) < 1.3 ? edge(dm, LINE) : 0, Math.abs(lat) < 1.2 ? edge(dp, LINE) : 0)
+      // Points: distance to the nearest one on the nearest row.
+      const k = Math.round((lon - shift) / step)
+      const dl = (lon - shift - k * step) * Math.cos(bandLat)
+      const dy = lat - bandLat
+      const dot = Math.abs(bandLat) < 1.45 ? edge(Math.sqrt(dl * dl + dy * dy), DOT) : 0
+      tex[ty * TW + tx] = Math.round(Math.max(line * LINE_A, dot * DOT_A))
     }
   }
-  /** The still light at a point of the disc, u and v from -1 to 1. */
-  const glow = (u: number, v: number) => Math.min(255, pick(blur, S / 2 + u * R, S / 2 - v * R) * GLOW)
-  return { tex, glow }
+  return tex
 }
 
 /** "rgb(1, 2, 3)" or "color(srgb 0.1 0.2 0.3)" to bytes. */
