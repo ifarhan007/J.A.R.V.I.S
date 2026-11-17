@@ -21,7 +21,7 @@ import { displayServer } from './panels.mjs'
 import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
-import { systemSnapshot } from './system.mjs'
+import { systemSnapshot, allProcesses } from './system.mjs'
 import { ADMIN, PC_CONTROL, appIcon, appMenu, pcAction, pcServer } from './pc.mjs'
 import { DESKTOP, desktopServer } from './desktop.mjs'
 import { geminiQuery } from './gemini.mjs'
@@ -1086,6 +1086,18 @@ const handleRequest = async (req, res) => {
     }
     res.writeHead(200, { ...cors, 'content-type': 'image/png', 'cache-control': 'max-age=86400' })
     return res.end(png)
+  }
+
+  if (req.method === 'GET' && req.url === '/processes') {
+    // Every process, for Active Processes' "View all". Read-only. See system.mjs.
+    let list = []
+    try {
+      list = await allProcesses()
+    } catch {
+      list = []
+    }
+    res.writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' })
+    return res.end(JSON.stringify({ processes: list }))
   }
 
   if (req.method === 'GET' && req.url === '/system') {

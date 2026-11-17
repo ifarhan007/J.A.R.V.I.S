@@ -69,7 +69,12 @@ export async function pc(kind: PcKind, value: string, extra?: number | string): 
       body: JSON.stringify({ kind, value, extra }),
       signal: AbortSignal.timeout(12000),
     })
-    return report((await res.json()) as PcResult)
+    const result = (await res.json()) as PcResult
+    // The dashboard's own buttons get the same launch card as his tools do.
+    if (result.ok && (kind === 'app' || kind === 'folder' || kind === 'website' || kind === 'settings')) {
+      useStore.getState().showLaunch(kind, value)
+    }
+    return report(result)
   } catch {
     return report({ ok: false, message: 'The bridge did not answer.' })
   }

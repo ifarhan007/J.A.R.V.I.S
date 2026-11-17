@@ -240,6 +240,11 @@ function dispatch(ws: WebSocket) {
       onRemind?.({ text: String(msg.text ?? ''), say: msg.say, kind: msg.kind === 'timer' ? 'timer' : 'reminder' })
     } else if (msg.type === 'apps') {
       useStore.getState().setAppsOpen(true)
+    } else if (msg.type === 'opened') {
+      const m = msg as unknown as { kind?: string; name?: string }
+      if (m.kind === 'app' || m.kind === 'folder' || m.kind === 'website' || m.kind === 'settings') {
+        useStore.getState().showLaunch(m.kind, String(m.name ?? ''))
+      }
     } else if (msg.type === 'diagnosis') {
       // The PC health check: first "running", then the report itself.
       const m = msg as unknown as { running?: boolean; report?: DiagnosisReport }

@@ -4,6 +4,8 @@ import { appIconUrl, installedApps, pc, phoneLink, type InstalledApp, type Phone
 import { settle } from '../lib/approval'
 import { DiagnosisBox } from './Diagnosis'
 import { WorldClocks } from './WorldClocks'
+import { Launch } from './Launch'
+import { ProcessList } from './ProcessList'
 import './overlays.css'
 
 /**
@@ -350,6 +352,8 @@ export function Overlays() {
       {phoneOpen && <PhoneBox />}
       <DiagnosisBox />
       <WorldClocks />
+      <Launch />
+      <ProcessList />
       {/* Keyed by request, so a second request never inherits the first one's
           countdown or focus. */}
       {approval && <ApprovalBox key={approval.id} reason={approval.reason} command={approval.command} />}

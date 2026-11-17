@@ -936,6 +936,14 @@ let approvals = 0
 export const approvalPending = () => approvals > 0
 
 export function pcServer({ ask, send } = {}) {
+  /**
+   * Tell the dashboard something was opened, so it can show the launch in
+   * JARVIS's own style (see ui/Launch.tsx). Only when it actually opened.
+   */
+  const launched = (result, kind, name) => {
+    if (result?.ok) send?.({ type: 'opened', kind, name: String(name ?? '').slice(0, 120) })
+    return result
+  }
   const adminTools = ADMIN
     ? [
         tool(
@@ -1057,7 +1065,7 @@ export function pcServer({ ask, send } = {}) {
           'not a web page. If nothing matches, say so plainly; use list_apps to see what is ' +
           'installed.',
         { name: z.string().describe('The application name as a person would say it.') },
-        async (a) => reply(await pcAction('app', a.name)),
+        async (a) => reply(launched(await pcAction('app', a.name), 'app', a.name)),
       ),
       tool(
         'list_apps',
@@ -1069,19 +1077,19 @@ export function pcServer({ ask, send } = {}) {
         'open_folder',
         `Open one of the user's folders in File Explorer. One of: ${FOLDER_NAMES.join(', ')}.`,
         { folder: z.string() },
-        async (a) => reply(await pcAction('folder', a.folder)),
+        async (a) => reply(launched(await pcAction('folder', a.folder), 'folder', a.folder)),
       ),
       tool(
         'open_website',
         "Open a web address in the user's default browser, in a new tab on their screen.",
         { url: z.string().describe('An http(s) address or a bare domain.') },
-        async (a) => reply(await pcAction('website', a.url)),
+        async (a) => reply(launched(await pcAction('website', a.url), 'website', a.url)),
       ),
       tool(
         'open_settings',
         `Open a page of Windows Settings. One of: ${SETTINGS_PAGES.join(', ')}.`,
         { page: z.string().optional() },
-        async (a) => reply(await pcAction('settings', a.page ?? 'home')),
+        async (a) => reply(launched(await pcAction('settings', a.page ?? 'home'), 'settings', a.page ?? 'home')),
       ),
       tool(
         'set_volume',

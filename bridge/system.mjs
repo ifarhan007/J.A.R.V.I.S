@@ -339,6 +339,41 @@ async function listProcesses() {
     .map(([image, kb]) => ({ name: tidyName(image), mb: Math.round(kb / 1024) }))
 }
 
+/**
+ * Every process, for the dashboard's "View all": grouped by program, with how
+ * many processes each runs and the memory they use together. Windows' own
+ * background parts are included but marked, so the list can hide them.
+ */
+export async function allProcesses() {
+  const groups = new Map()
+  const add = (image, kb, background) => {
+    if (!image || !Number.isFinite(kb)) return
+    const key = image.replace(/\.exe$/i, '')
+    const g = groups.get(key.toLowerCase()) ?? { image: key, name: tidyName(image), kb: 0, count: 0, background: true }
+    g.kb += Math.max(0, kb)
+    g.count++
+    g.background = g.background && (background || NOISE.has(key.toLowerCase()))
+    groups.set(key.toLowerCase(), g)
+  }
+  if (WIN) {
+    const out = await run('tasklist', ['/fo', 'csv', '/nh'], 8000)
+    for (const line of out.split(/\r?\n/)) {
+      const cols = csvRow(line)
+      if (cols.length < 5) continue
+      add(cols[0], Number(cols[4].replace(/\D/g, '')), cols[2].toLowerCase() === 'services')
+    }
+  } else {
+    const out = await run('ps', ['-axo', 'rss=,comm='])
+    for (const line of out.split('\n')) {
+      const m = line.trim().match(/^(\d+)\s+(.+)$/)
+      if (m) add(m[2].split('/').pop(), Number(m[1]), false)
+    }
+  }
+  return [...groups.values()]
+    .map((g) => ({ name: g.name, image: g.image, count: g.count, mb: Math.round(g.kb / 1024), background: g.background }))
+    .sort((a, b) => b.mb - a.mb)
+}
+
 let procs = { at: 0, list: [] }
 let procsBusy = false
 

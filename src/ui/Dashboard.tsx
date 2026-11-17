@@ -72,7 +72,7 @@ function clockParts(now: Date): [string, string] {
 
 /* ------------------------------------------------------------------- icons */
 
-type IconName =
+export type IconName =
   | 'files'
   | 'browser'
   | 'settings'
@@ -759,10 +759,10 @@ function Processes({ stats, operator }: { stats: SystemStats | null; operator: b
           <button
             type="button"
             className="dpr-all"
-            title="Open Task Manager"
+            title="Every running program"
             onClick={(e) => {
               e.currentTarget.blur()
-              void pc('app', 'task manager')
+              useStore.getState().setProcessesOpen(true)
             }}
           >
             View all <Icon name="send" />

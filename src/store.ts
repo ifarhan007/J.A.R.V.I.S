@@ -226,6 +226,9 @@ export type DiagnosisReport = {
 }
 export type Diagnosis = { running: boolean; report: DiagnosisReport | null }
 
+/** Something he opened: an app, a folder, a website or a settings page. */
+export type Launch = { kind: 'app' | 'folder' | 'website' | 'settings'; name: string; at: number }
+
 type State = {
   phase: Phase
   /** 0..1 mic loudness, drives the reactor pulse. */
@@ -254,6 +257,10 @@ type State = {
   diagnosis: Diagnosis | null
   /** Whether the list of every country's clock is open. */
   clocksOpen: boolean
+  /** Whether the list of every running program is open. */
+  processesOpen: boolean
+  /** The last thing he opened, for the launch card. See ui/Launch.tsx. */
+  launch: Launch | null
   /** Transient status line during boot, e.g. the voice model download. */
   bootNote: string
   /** Cards currently on the display, newest last. */
@@ -275,6 +282,8 @@ type State = {
   setPhoneOpen: (open: boolean) => void
   setDiagnosis: (d: Diagnosis | null) => void
   setClocksOpen: (open: boolean) => void
+  setProcessesOpen: (open: boolean) => void
+  showLaunch: (kind: Launch['kind'], name: string) => void
   setBootNote: (n: string) => void
   pushPanel: (p: Panel) => void
   clearPanels: () => void
@@ -317,6 +326,8 @@ export const useStore = create<State>((set) => ({
   phoneOpen: false,
   diagnosis: null,
   clocksOpen: false,
+  processesOpen: false,
+  launch: null,
   panels: [],
   blades: [],
   focusedBlade: null,
@@ -332,6 +343,8 @@ export const useStore = create<State>((set) => ({
   setPhoneOpen: (phoneOpen) => set({ phoneOpen }),
   setDiagnosis: (diagnosis) => set({ diagnosis }),
   setClocksOpen: (clocksOpen) => set({ clocksOpen }),
+  setProcessesOpen: (processesOpen) => set({ processesOpen }),
+  showLaunch: (kind, name) => set({ launch: { kind, name, at: Date.now() } }),
   setBootNote: (bootNote) => set({ bootNote }),
   // Three is as many as fits around the reactor without crowding it. Sticky
   // panels are exempt from the cull — the tool description promises they stay
