@@ -74,8 +74,8 @@
 }
 
 /* The picture, as a mask over the phase colour. Two copies, split by a second
-   circular mask: the globe in the middle holds still, the rings around it turn.
-   Turning the whole picture would roll the globe's equator like a wheel. */
+   circular mask, so the globe in the middle and the rings around it can turn
+   at their own pace and in opposite directions. */
 .orb-globe {
   /* Lifted toward white: the lines are thin, and at the plain phase colour
      they sank into the dust behind them. */
@@ -91,6 +91,8 @@
     radial-gradient(circle closest-side, #000 0 47%, transparent 48%);
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
+  /* The globe turns slowly, one way; the rings turn the other. */
+  animation: orbTurn 75s linear infinite reverse;
 }
 .orb-globe-back {
   -webkit-mask:
@@ -102,20 +104,6 @@
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
   animation: orbTurn 110s linear infinite;
-}
-
-/* The globe itself is drawn, not pictured, so that it can turn: see Sphere in
-   Focus.tsx. It sits exactly where the picture's globe was, inside the rings. */
-.orb-sphere {
-  position: absolute;
-  left: 27%;
-  top: 27%;
-  width: 46%;
-  height: 46%;
-  color: color-mix(in srgb, var(--accent) 50%, #fff);
-  opacity: calc(0.85 + var(--lvl) * 0.4);
-  transition: color 600ms ease;
-  filter: drop-shadow(0 0 0.35em color-mix(in srgb, var(--accent) 75%, transparent));
 }
 
 /* The halo behind it, and the hot point in the middle. Both swell with his voice. */
@@ -200,6 +188,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .orb-globe-back { animation: none }
+  .orb-globe { animation: none }
   :root { transition: none }
 }
