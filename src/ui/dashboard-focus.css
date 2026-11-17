@@ -1,0 +1,191 @@
+/* ===========================================================================
+   Focus layout — the globe large on the left, every panel on the right.
+
+   Loaded after the other two dashboard sheets and written as overrides, so the
+   panels themselves are untouched: this only moves the centre point and the
+   left column, and swaps the 3D ring for a picture.
+
+   The centre used to be the middle of the screen (left: 50%). It is a
+   variable now, --core-x, registered as a length so it can glide: he powers
+   up in the middle and settles to the left as the panels arrive.
+   =========================================================================== */
+
+@property --core-x {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 50vw;
+}
+
+:root {
+  --focus-col: clamp(220px, 25.5vw, 450px);
+  --core-x: 50vw;
+  transition: --core-x 1500ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* Only where there is room for two columns beside the globe; narrower windows
+   keep the centred layout the older sheets already handle. */
+@media (min-width: 981px) and (min-aspect-ratio: 5 / 4) {
+  :root[data-live='1'] {
+    --core-x: calc((100vw - 2 * var(--focus-col)) / 2 - 0.6vw);
+  }
+  .hud { --col-w: var(--focus-col) }
+  .dash-left {
+    left: auto;
+    right: calc(var(--edge) + 0.4em + var(--col-w) + var(--gap));
+  }
+}
+
+/* Everything that was pinned to the middle follows the centre instead. */
+.dash::before,
+.dash-reticle,
+.dash-state,
+.dash-cmd,
+.dash-wave { left: var(--core-x) }
+
+.scene,
+.boot-stage {
+  transform: translate(calc(var(--core-x) - 50vw), calc(var(--core-y) - 50vh));
+}
+
+/* The name is in the title bar; the globe's own centre is the mark now. */
+.dash-mark,
+.dash-pedestal { display: none }
+
+.dash-reticle { width: min(72vh, calc(100vw - 2 * var(--col-w) - 4em)) }
+
+.dash-state { top: calc(var(--core-y) + min(35vh, (100vw - 2 * var(--col-w) - 4em) / 2) + 0.6em) }
+
+/* ------------------------------------------------------------------- globe */
+
+.dash-orb {
+  --lvl: 0;
+  position: absolute;
+  left: var(--core-x);
+  top: var(--core-y);
+  width: min(64vh, calc(100vw - 2 * var(--col-w) - 7em));
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%) scale(calc(0.95 + var(--lvl) * 0.1));
+  pointer-events: none;
+}
+.dash-orb i {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+/* The picture, as a mask over the phase colour. Two copies, split by a second
+   circular mask: the globe in the middle holds still, the rings around it turn.
+   Turning the whole picture would roll the globe's equator like a wheel. */
+.orb-globe {
+  /* Lifted toward white: the lines are thin, and at the plain phase colour
+     they sank into the dust behind them. */
+  background: color-mix(in srgb, var(--accent) 52%, #fff);
+  opacity: calc(0.82 + var(--lvl) * 0.5);
+  transition: background 600ms ease;
+  filter: drop-shadow(0 0 0.5em color-mix(in srgb, var(--accent) 70%, transparent));
+  -webkit-mask:
+    url('/reactor-globe.webp') center / contain no-repeat,
+    radial-gradient(circle closest-side, #000 0 47%, transparent 48%);
+  mask:
+    url('/reactor-globe.webp') center / contain no-repeat,
+    radial-gradient(circle closest-side, #000 0 47%, transparent 48%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+.orb-globe-back {
+  -webkit-mask:
+    url('/reactor-globe.webp') center / contain no-repeat,
+    radial-gradient(circle closest-side, transparent 0 47%, #000 48%);
+  mask:
+    url('/reactor-globe.webp') center / contain no-repeat,
+    radial-gradient(circle closest-side, transparent 0 47%, #000 48%);
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+  animation: orbTurn 110s linear infinite;
+}
+
+/* The halo behind it, and the hot point in the middle. Both swell with his voice. */
+.orb-glow {
+  inset: -18% !important;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent) 34%, transparent),
+    color-mix(in srgb, var(--accent) 10%, transparent) 38%,
+    transparent 62%
+  );
+  opacity: calc(0.4 + var(--lvl) * 0.9);
+  transition: background 600ms ease;
+}
+.orb-core {
+  inset: 40% !important;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    #fff,
+    color-mix(in srgb, var(--accent) 80%, #fff) 16%,
+    color-mix(in srgb, var(--accent) 45%, transparent) 38%,
+    transparent 68%
+  );
+  opacity: calc(0.15 + var(--lvl) * 1.3);
+  transform: scale(calc(0.7 + var(--lvl) * 1.1));
+  mix-blend-mode: screen;
+}
+
+@keyframes orbTurn {
+  to { transform: rotate(360deg) }
+}
+
+/* -------------------------------------------------------------------- rain */
+
+.dash-rain {
+  position: absolute;
+  left: var(--edge);
+  top: calc(var(--edge) + var(--bar-h));
+  /* A canvas is a replaced element: top and bottom together do not stretch
+     it, so the height is spelled out. */
+  width: calc(100vw - 2 * var(--col-w) - var(--gap) - 2 * var(--edge) - 1em);
+  height: calc(100vh - 2 * (var(--edge) + var(--bar-h)));
+  color: var(--accent);
+  opacity: 0.7;
+  pointer-events: none;
+  -webkit-mask: linear-gradient(to bottom, transparent, #000 18%, #000 78%, transparent);
+  mask: linear-gradient(to bottom, transparent, #000 18%, #000 78%, transparent);
+}
+
+/* The voice panel was wider than its column, to reach under the old centre. */
+@media (min-width: 981px) and (min-aspect-ratio: 5 / 4) {
+  .dash-voice { width: auto; max-width: 100%; align-self: stretch }
+}
+
+/* ------------------------------------------------------------- command bar */
+
+.dash-cmd {
+  width: min(calc(100vw - 2 * var(--col-w) - 8em), 44em);
+  height: 3.4em;
+  padding: 0 0.45em 0 1.3em;
+  border-radius: 1.7em;
+}
+.dash-cmd button {
+  flex: none;
+  width: 2.5em;
+  height: 2.5em;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.dash-cmd .cmd-mic[data-live='1'] {
+  color: #fff;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 14px var(--accent);
+}
+
+@media (max-width: 980px), (max-aspect-ratio: 5 / 4) {
+  .dash-rain { width: calc(100vw - 2 * var(--edge)) }
+  .dash-orb { width: min(58vh, 84vw) }
+  .dash-state { top: calc(var(--core-y) + min(29vh, 42vw) + 0.6em) }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb-globe-back { animation: none }
+  :root { transition: none }
+}

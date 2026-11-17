@@ -9,6 +9,7 @@ import { Suggestions } from './Suggestions'
 import { LAND_PATH, MAP_H, MAP_W, localPlace, project, type Place } from './worldmap'
 import './dashboard.css'
 import './dashboard-shell.css'
+import { Orb, Rain } from './Focus'
 
 /**
  * The dashboard: the frame of panels around the reactor.
@@ -425,7 +426,7 @@ function QuickAccess({ operator }: { operator: boolean }) {
         { icon: 'settings', label: 'Settings', hint: 'Open Windows Settings', run: () => void pc('settings', 'home') },
         shutdown,
         { icon: 'pulse', label: 'Task Manager', hint: 'Open Task Manager', run: () => void pc('app', 'task manager') },
-        { icon: 'calc', label: 'Calculator', hint: 'Open Calculator', run: () => void pc('app', 'calculator') },
+        { icon: 'bolt', label: 'Diagnose', hint: 'Health check of this PC', run: () => actions.ask('Diagnose my computer.') },
         { icon: 'note', label: 'Notes', hint: 'Open Notepad', run: () => void pc('app', 'notepad') },
         { icon: 'more', label: 'More', hint: 'Every application installed on this PC', run: openApps },
       ]
@@ -918,7 +919,7 @@ function CommandBar() {
         }}
         placeholder={
           phase === 'dormant' || phase === 'waking'
-            ? 'Type a command, or say “Hey Jarvis”'
+            ? 'Ask Jarvis anything, or say “Hey Jarvis”'
             : `${TAGLINE[phase]}…`
         }
         aria-label="Type a command for JARVIS"
@@ -926,6 +927,19 @@ function CommandBar() {
         autoComplete="off"
         maxLength={400}
       />
+      <button
+        type="button"
+        className="cmd-mic"
+        data-live={phase === 'listening' || phase === 'waking' ? '1' : '0'}
+        title="Talk to JARVIS (Space)"
+        aria-label="Talk to JARVIS"
+        onClick={(e) => {
+          e.currentTarget.blur()
+          actions.talk()
+        }}
+      >
+        <Icon name="mic" />
+      </button>
       <button type="submit" title="Send" aria-label="Send">
         <Icon name="send" />
       </button>
@@ -939,6 +953,8 @@ function Centre() {
 
   return (
     <>
+      {reactor && <Rain />}
+      {reactor && <Orb />}
       {/* The projector the reactor stands on. Decoration, like the reticle. */}
       {reactor && (
         <div className="dash-pedestal" aria-hidden="true">
@@ -1153,6 +1169,13 @@ export function Dashboard() {
   const feed = useSystem(live)
   const place = useMemo(localPlace, [])
   const operator = Boolean(feed.stats?.pc)
+
+  useEffect(() => {
+    // The focus layout keys off this: powered down he sits in the middle of
+    // the screen, and once live the centre glides left to make room for the
+    // panels. On the root because the 3D scene and the boot stage follow it too.
+    document.documentElement.dataset.live = live ? '1' : '0'
+  }, [live])
 
   useEffect(() => {
     // Opened by the launcher (it adds ?shell=1), the page takes the whole

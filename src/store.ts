@@ -210,6 +210,22 @@ function defined<T extends object>(patch: T | undefined): Partial<T> {
  */
 const MAX_ORBITS = 8
 
+/** One line of the PC health check. */
+export type DiagnosisCheck = {
+  id: string
+  title: string
+  status: 'ok' | 'warn' | 'bad' | 'unavailable'
+  summary: string
+  detail: string
+}
+export type DiagnosisReport = {
+  at: number
+  headline: string
+  counts: { ok: number; warn: number; bad: number; unavailable: number }
+  checks: DiagnosisCheck[]
+}
+export type Diagnosis = { running: boolean; report: DiagnosisReport | null }
+
 type State = {
   phase: Phase
   /** 0..1 mic loudness, drives the reactor pulse. */
@@ -234,6 +250,8 @@ type State = {
   appsOpen: boolean
   /** Whether the "pair a phone" screen is open. */
   phoneOpen: boolean
+  /** The PC health check: running, a finished report, or nothing. See bridge/diagnose.mjs. */
+  diagnosis: Diagnosis | null
   /** Transient status line during boot, e.g. the voice model download. */
   bootNote: string
   /** Cards currently on the display, newest last. */
@@ -253,6 +271,7 @@ type State = {
   setApproval: (a: State['approval']) => void
   setAppsOpen: (open: boolean) => void
   setPhoneOpen: (open: boolean) => void
+  setDiagnosis: (d: Diagnosis | null) => void
   setBootNote: (n: string) => void
   pushPanel: (p: Panel) => void
   clearPanels: () => void
@@ -293,6 +312,7 @@ export const useStore = create<State>((set) => ({
   approval: null,
   appsOpen: false,
   phoneOpen: false,
+  diagnosis: null,
   panels: [],
   blades: [],
   focusedBlade: null,
@@ -306,6 +326,7 @@ export const useStore = create<State>((set) => ({
   setApproval: (approval) => set({ approval }),
   setAppsOpen: (appsOpen) => set({ appsOpen }),
   setPhoneOpen: (phoneOpen) => set({ phoneOpen }),
+  setDiagnosis: (diagnosis) => set({ diagnosis }),
   setBootNote: (bootNote) => set({ bootNote }),
   // Three is as many as fits around the reactor without crowding it. Sticky
   // panels are exempt from the cull — the tool description promises they stay

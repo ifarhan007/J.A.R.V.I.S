@@ -9,7 +9,6 @@ import {
 } from '@react-three/postprocessing'
 import { BlendFunction } from 'postprocessing'
 import * as THREE from 'three'
-import { Core } from './Core'
 import { Particles } from './Particles'
 import { Orbits } from './Orbits'
 import { useStore, phaseColor, accentFor, type Phase } from '../store'
@@ -185,7 +184,9 @@ function Rig() {
   // subject is one unbroken one.
   return (
     <>
-      <Core drive={drive} />
+      {/* The ring is retired: the centre is the globe picture in the HUD now
+          (ui/Focus.tsx), which costs the graphics card far less. Core.tsx is
+          kept for the day someone wants it back. */}
       <Particles drive={drive} />
       <Orbits />
     </>

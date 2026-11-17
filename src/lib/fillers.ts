@@ -107,6 +107,7 @@ const FOOTAGE = ['Assembling the footage.', 'Rendering the sequence.']
 
 const BY_TOOL: Rule[] = [
   { tool: /^weather$/, lines: ['Checking the forecast.', 'Consulting the weather.'] },
+  { tool: /^diagnose_computer$/, lines: ['Running diagnostics.', 'Checking the system now.'] },
   { server: /^jarvis_pc$/, tool: /^media$/, lines: ['One moment.', 'Seeing to it, sir.'] },
   // Video sits above image because higgsfield and palmier both do either, so
   // the verb in the tool name is the only thing separating them — a rule on the

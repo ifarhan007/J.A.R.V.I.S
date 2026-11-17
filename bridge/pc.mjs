@@ -31,6 +31,7 @@ import { join } from 'node:path'
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import { MEDIA_ACTIONS, media } from './media.mjs'
+import { diagnose, reportText } from './diagnose.mjs'
 
 const WIN = process.platform === 'win32'
 
@@ -1022,6 +1023,31 @@ export function pcServer({ ask, send } = {}) {
         async () => {
           send?.({ type: 'apps' })
           return { content: [{ type: 'text', text: 'The application menu is open.' }] }
+        },
+      ),
+      tool(
+        'diagnose_computer',
+        'Run a full health check of this PC: disk space and drive health, memory, network, ' +
+          'firewall, antivirus, Windows Update, start-up programs, crashes and unclean ' +
+          'shutdowns. Read-only; takes about twenty seconds. The full report appears on ' +
+          'their screen by itself, so do NOT read it out or put it on a blade: say the ' +
+          'headline and the one or two things that matter, in a sentence or two.',
+        {},
+        async () => {
+          // Twenty seconds of silence would look like a hang to the page.
+          const alive = setInterval(() => send?.({ type: 'waiting' }), 8000)
+          send?.({ type: 'diagnosis', running: true })
+          try {
+            const report = await diagnose()
+            if (!report) {
+              send?.({ type: 'diagnosis', running: false })
+              return reply(fail('The health check could not run on this computer.'))
+            }
+            send?.({ type: 'diagnosis', report })
+            return { content: [{ type: 'text', text: `${reportText(report)}\nThe full report is on their screen.` }] }
+          } finally {
+            clearInterval(alive)
+          }
         },
       ),
       tool(

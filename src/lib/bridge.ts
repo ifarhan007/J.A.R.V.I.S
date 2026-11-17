@@ -1,5 +1,5 @@
 import type { AskHandlers } from './anthropic'
-import type { Blade, Panel } from '../store'
+import type { Blade, DiagnosisReport, Panel } from '../store'
 import { BRIDGE_WS_URL } from '../config'
 import { useStore } from '../store'
 import { requestApproval } from './approval'
@@ -240,6 +240,11 @@ function dispatch(ws: WebSocket) {
       onRemind?.({ text: String(msg.text ?? ''), say: msg.say, kind: msg.kind === 'timer' ? 'timer' : 'reminder' })
     } else if (msg.type === 'apps') {
       useStore.getState().setAppsOpen(true)
+    } else if (msg.type === 'diagnosis') {
+      // The PC health check: first "running", then the report itself.
+      const m = msg as unknown as { running?: boolean; report?: DiagnosisReport }
+      if (m.report) useStore.getState().setDiagnosis({ running: false, report: m.report })
+      else useStore.getState().setDiagnosis(m.running ? { running: true, report: null } : null)
     } else if (msg.type === 'ui' && msg.op) {
       // A `ui` frame with no args is normal — reset and clear take none — so an
       // absent args object is an empty one, not a reason to drop the command.
