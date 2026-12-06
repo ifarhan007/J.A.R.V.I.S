@@ -9,7 +9,27 @@ import { useStore } from '../store'
  * set JARVIS_PC_CONTROL=1. The set of actions is fixed on that side; this is
  * just the messenger.
  */
-export type PcKind = 'app' | 'folder' | 'website' | 'settings' | 'volume' | 'power' | 'window'
+export type PcKind = 'app' | 'folder' | 'website' | 'settings' | 'volume' | 'power' | 'window' | 'switch'
+
+/**
+ * Boot mode: JARVIS is this Windows account's whole screen, started at
+ * sign-in in place of the desktop and taskbar (the launcher adds ?boot=1).
+ */
+export const BOOT_MODE = new URLSearchParams(window.location.search).has('boot')
+
+export type OpenWindow = { handle: string; title: string; proc: string }
+
+/** The windows open on screen, JARVIS's own left out. Empty if unreadable. */
+export async function openWindows(): Promise<OpenWindow[]> {
+  if (BACKEND !== 'bridge') return []
+  try {
+    const res = await fetch(`${BRIDGE_HTTP_URL}/windows`, { signal: AbortSignal.timeout(8000) })
+    const body = (await res.json()) as { windows?: OpenWindow[] }
+    return body.windows ?? []
+  } catch {
+    return []
+  }
+}
 
 export type PcResult = { ok: boolean; message: string }
 

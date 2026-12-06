@@ -22,7 +22,7 @@ import { uiServer } from './ui.mjs'
 import { chromeAvailable, chromeServer } from './chrome.mjs'
 import { visionServer } from './vision.mjs'
 import { systemSnapshot, allProcesses } from './system.mjs'
-import { ADMIN, PC_CONTROL, appIcon, appMenu, pcAction, pcServer } from './pc.mjs'
+import { ADMIN, PC_CONTROL, appIcon, appMenu, openWindows, pcAction, pcServer } from './pc.mjs'
 import { DESKTOP, desktopServer } from './desktop.mjs'
 import { geminiQuery } from './gemini.mjs'
 import { memoryPrompt, memoryServer } from './memory.mjs'
@@ -38,7 +38,7 @@ import {
   revokeDevice,
   startRemote,
 } from './remote.mjs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
@@ -1005,7 +1005,23 @@ const handleRequest = async (req, res) => {
     // student with nothing configured still has a working assistant.
     const eleven = Boolean(elevenKey())
     res.writeHead(200, { ...cors, 'content-type': 'application/json' })
-    return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven, pc: PC_CONTROL }))
+    // `user` lets the launcher tell this JARVIS from one running on another
+    // Windows account of the same PC: both would answer on the same port.
+    return res.end(JSON.stringify({ ok: true, tts: eleven, stt: eleven, pc: PC_CONTROL, user: userInfo().username }))
+  }
+
+  if (req.method === 'GET' && req.url === '/windows') {
+    // The boot screen's stand-in for a taskbar. Window titles can name
+    // documents and mail, so like /pc this answers our page and nothing else.
+    if (!origin) {
+      res.writeHead(403, cors)
+      return res.end('forbidden')
+    }
+    const open = PC_CONTROL ? await openWindows() : []
+    res.writeHead(200, { ...cors, 'content-type': 'application/json', 'cache-control': 'no-store' })
+    return res.end(
+      JSON.stringify({ ok: PC_CONTROL, windows: open.map((w) => ({ handle: w.handle, title: w.title, proc: w.proc })) }),
+    )
   }
 
   if (req.method === 'POST' && req.url === '/pc') {

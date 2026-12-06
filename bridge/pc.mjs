@@ -2,8 +2,9 @@
  * Operating the computer JARVIS runs on.
  *
  * This is what lets the dashboard behave like a shell for the machine: open an
- * application, a folder, a website or a settings page; change the volume; lock
- * the screen; sleep, restart or shut down.
+ * application, a folder, a website or a settings page; switch between open
+ * windows; change the volume; lock the screen; sleep, restart, shut down or
+ * sign out.
  *
  * It is deliberately NOT a command line. Every action here is a named verb
  * with a narrow argument, and nothing a caller supplies is ever handed to a
@@ -553,6 +554,18 @@ public static class JarvisWin {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  // Bring a window to the front the way a click on its taskbar button would.
+  // Restored only if it was minimised, so a maximised window stays maximised.
+  // Windows lets a program take the foreground only if it sent the last
+  // input, so it first sends an empty key press, which no program reacts to.
+  public static void Bring(IntPtr h) {
+    if (IsIconic(h)) ShowWindowAsync(h, 9);
+    keybd_event(0, 0, 0, UIntPtr.Zero);
+    keybd_event(0, 0, 2, UIntPtr.Zero);
+    SetForegroundWindow(h);
+  }
   public static List<string[]> List() {
     var found = new List<string[]>();
     EnumWindows((h, l) => {
@@ -684,7 +697,7 @@ export async function windowAction(name, action = 'close') {
     action === 'close'
       ? '[void][JarvisWin]::PostMessage([IntPtr]$h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)'
       : action === 'focus'
-        ? '[void][JarvisWin]::ShowWindowAsync([IntPtr]$h, 9); [void][JarvisWin]::SetForegroundWindow([IntPtr]$h)'
+        ? '[JarvisWin]::Bring([IntPtr]$h)'
         : `[void][JarvisWin]::ShowWindowAsync([IntPtr]$h, ${SHOW[action]})`
   const done = await powershell(`${WINDOW_API}\nforeach ($h in @(${handles})) { ${body} }`)
   if (!done.ok) return fail('Windows did not accept that.')
@@ -695,6 +708,28 @@ export async function windowAction(name, action = 'close') {
   }
   const verb = { minimize: 'Minimised', maximize: 'Maximised', restore: 'Restored', focus: 'Brought forward' }[action]
   return ok(`${verb} ${what}.`)
+}
+
+/** The open windows for the boot screen's switcher: never JARVIS's own. */
+export async function openWindows() {
+  return (await listWindows()).filter((w) => !w.self)
+}
+
+/**
+ * Bring one window to the front by the handle the open-windows list handed
+ * out: what a click on a taskbar button does, for the boot screen, which has
+ * no taskbar. Only a window that is open right now is accepted, and never
+ * JARVIS's own.
+ */
+export async function switchToWindow(handle) {
+  if (!WIN) return fail('Window control is only available on Windows.')
+  const wanted = String(handle ?? '')
+  if (!/^\d{1,20}$/.test(wanted)) return fail('That is not a window.')
+  const hit = (await openWindows()).find((w) => w.handle === wanted)
+  if (!hit) return fail('That window has closed.')
+  // The handle is digits only and came from Windows a moment ago.
+  const done = await powershell(`${WINDOW_API}\n[JarvisWin]::Bring([IntPtr]${hit.handle})`)
+  return done.ok ? ok(`Switched to ${describe([hit])}.`) : fail('Windows did not accept that.')
 }
 
 /* ----------------------------------------------------------- administrator */
@@ -861,7 +896,7 @@ export async function volume(direction, steps = 5) {
 
 /* ------------------------------------------------------------------- power */
 
-export const POWER_ACTIONS = ['lock', 'sleep', 'restart', 'shutdown', 'cancel']
+export const POWER_ACTIONS = ['lock', 'sleep', 'restart', 'shutdown', 'signout', 'cancel']
 
 export async function power(action) {
   if (!WIN) return fail('Power control is only available on Windows.')
@@ -882,6 +917,12 @@ export async function power(action) {
         ? ok(`The computer will ${action === 'shutdown' ? 'shut down' : 'restart'} in ${POWER_DELAY} seconds unless cancelled.`)
         : fail(`The ${action} could not be scheduled.`)
     }
+    case 'signout':
+      // The dashboard's button only; his voice tool does not offer it. Not
+      // forced, so a program with unsaved work still gets to ask about it.
+      return (await run('shutdown.exe', ['/l']))
+        ? ok('Signing out.')
+        : fail('Windows did not sign out.')
     case 'cancel':
       return (await run('shutdown.exe', ['/a']))
         ? ok('The shutdown is cancelled.')
@@ -911,6 +952,8 @@ export async function pcAction(kind, value, extra) {
       return power(value)
     case 'window':
       return windowAction(value, extra ?? 'close')
+    case 'switch':
+      return switchToWindow(value)
     default:
       return fail('Unknown action.')
   }

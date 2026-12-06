@@ -15,6 +15,7 @@
 
 import { spawn } from 'node:child_process'
 import { createWriteStream, existsSync, mkdirSync } from 'node:fs'
+import { userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -58,6 +59,29 @@ async function answers(url) {
 
 const bothUp = async () =>
   (await answers(`http://127.0.0.1:${BRIDGE_PORT}/health`)) && (await answers(FACE))
+
+/**
+ * Which Windows account the running bridge belongs to. Every account on the
+ * PC shares the same ports, so a JARVIS left running on another account
+ * answers here too — and a window onto it would open apps on *that* account's
+ * screen, where nobody can see them.
+ */
+async function bridgeUser() {
+  try {
+    const res = await fetch(`http://127.0.0.1:${BRIDGE_PORT}/health`, { signal: AbortSignal.timeout(1500) })
+    return String((await res.json()).user ?? '')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Boot mode (--boot): JARVIS is this Windows account's whole screen, started
+ * by Windows at sign-in in place of the desktop and taskbar. There is nothing
+ * behind his window, so closing it brings it straight back.
+ */
+const BOOT = process.argv.includes('--boot')
+const PAGE = `${FACE}/?shell=1${BOOT ? '&boot=1' : ''}`
 
 /* ---------------------------------------------------------------- servers */
 
@@ -128,13 +152,13 @@ function openWindow() {
   const edge = browserPath()
   if (!edge) {
     note('neither Chrome nor Edge was found; opening the default browser instead')
-    spawn('cmd.exe', ['/c', 'start', '', `${FACE}/?shell=1`], { windowsHide: true, stdio: 'ignore' })
+    spawn('cmd.exe', ['/c', 'start', '', PAGE], { windowsHide: true, stdio: 'ignore' })
     return null
   }
   return spawn(
     edge,
     [
-      `--app=${FACE}/?shell=1`,
+      `--app=${PAGE}`,
       // One profile per browser: Chrome and Edge must not share one.
       `--user-data-dir=${join(HOME, /chrome\.exe$/i.test(edge) ? 'chrome-profile' : 'profile')}`,
       '--no-first-run',
@@ -178,7 +202,29 @@ function showWindow(onClose) {
   })
 }
 
-const afterClose = () => (TRAY ? tell('closed') : shutdown(0))
+/** When his window last closed, for spotting a window that will not stay open. */
+const closes = []
+
+function afterClose() {
+  if (BOOT) {
+    // Nothing is behind him, so the window comes back. If it keeps dying
+    // straight away, something is wrong with the browser: say so rather than
+    // flash a window on and off for ever.
+    const now = Date.now()
+    closes.push(now)
+    while (closes.length && now - closes[0] > 30_000) closes.shift()
+    if (closes.length >= 5) {
+      note('the window keeps closing; giving up')
+      tell('failed')
+      shutdown(1)
+      return
+    }
+    setTimeout(() => showWindow(afterClose), 600)
+    return
+  }
+  if (TRAY) tell('closed')
+  else shutdown(0)
+}
 
 if (TRAY) {
   let pending = ''
@@ -200,7 +246,15 @@ if (TRAY) {
 
 /* ------------------------------------------------------------------- main */
 
-if (await bothUp()) {
+const owner = await bridgeUser()
+const mine = userInfo().username
+
+if (owner && owner.toLowerCase() !== mine.toLowerCase()) {
+  // Started on another Windows account and still running there.
+  note(`JARVIS is already running on the Windows account "${owner}"`)
+  tell(`busy ${owner}`)
+  setTimeout(() => process.exit(1), 300)
+} else if (await bothUp()) {
   // Already running — started from a terminal with `npm start`. Show the
   // window and leave the servers to whoever started them.
   note('JARVIS is already running; opening a window onto it')

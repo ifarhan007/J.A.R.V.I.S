@@ -3,7 +3,7 @@ import { useStore, type Phase } from '../store'
 import { BACKEND, profile } from '../config'
 import { formatRate, useSystem, type SystemStats } from '../lib/system'
 import { actions, toggleDiagnostics } from '../lib/actions'
-import { pc } from '../lib/pc'
+import { BOOT_MODE, openWindows, pc, type OpenWindow } from '../lib/pc'
 import { DecodeText } from './DecodeText'
 import { Suggestions } from './Suggestions'
 import { LAND_PATH, MAP_H, MAP_W, localPlace, project, type Place } from './worldmap'
@@ -99,10 +99,12 @@ export type IconName =
   | 'core'
   | 'clock'
   | 'phone'
+  | 'signout'
 
 export function Icon({ name }: { name: IconName }) {
   return (
     <svg className="ico" viewBox="0 0 24 24" aria-hidden="true">
+      {name === 'signout' && <path d="M14 4H5.5v16H14M10 12h10.5M16.5 8l4 4-4 4" />}
       {name === 'phone' && (
         <>
           <rect x="6.5" y="2.6" width="11" height="18.8" rx="2" />
@@ -1007,10 +1009,12 @@ function Centre() {
 
 /* ------------------------------------------------------------------- power */
 
-type PowerKind = 'lock' | 'sleep' | 'restart' | 'shutdown'
+type PowerKind = 'lock' | 'sleep' | 'restart' | 'shutdown' | 'signout'
 
 const POWER: { kind: PowerKind; icon: IconName; label: string; confirm: boolean }[] = [
   { kind: 'lock', icon: 'lock', label: 'Lock', confirm: false },
+  // In boot mode he is the whole session, so leaving him means signing out.
+  ...(BOOT_MODE ? [{ kind: 'signout' as const, icon: 'signout' as const, label: 'Sign out', confirm: true }] : []),
   { kind: 'sleep', icon: 'sleep', label: 'Sleep', confirm: true },
   { kind: 'restart', icon: 'restart', label: 'Restart', confirm: true },
   { kind: 'shutdown', icon: 'power', label: 'Shut down', confirm: true },
@@ -1120,6 +1124,61 @@ function FullscreenButton() {
 
 /* -------------------------------------------------------------- bottom bar */
 
+/** What a taskbar button would say: the program's name, from the window title. */
+const windowName = (w: OpenWindow) => w.title.split(' - ').pop()?.trim() || w.proc
+
+/**
+ * The open windows, as a row of buttons: boot mode's stand-in for the
+ * taskbar. A click brings that window to the front; Ctrl+Alt+J brings JARVIS
+ * back from it. Checked every few seconds while he is on screen.
+ */
+function WindowDock() {
+  const [windows, setWindows] = useState<OpenWindow[]>([])
+
+  useEffect(() => {
+    let alive = true
+    const look = async () => {
+      if (document.visibilityState !== 'visible') return
+      const list = await openWindows()
+      if (alive) setWindows(list)
+    }
+    void look()
+    const timer = setInterval(look, 2500)
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      alive = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [])
+
+  if (!windows.length) {
+    return (
+      <span className="db-hint">
+        no other windows open · <kbd>Ctrl+Alt+J</kbd> back to jarvis · <kbd>Ctrl+Alt+Shift+J</kbd> options
+      </span>
+    )
+  }
+  return (
+    <div className="db-dock" role="toolbar" aria-label="Open windows">
+      {windows.map((w) => (
+        <button
+          key={w.handle}
+          type="button"
+          className="db-dock-btn"
+          title={`${w.title} — Ctrl+Alt+J comes back here`}
+          onClick={(e) => {
+            e.currentTarget.blur()
+            void pc('switch', w.handle)
+          }}
+        >
+          {windowName(w)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function BottomBar({ online, operator }: { online: boolean; operator: boolean }) {
   const error = useStore((s) => s.error)
   const voice = useStore((s) => s.voice)
@@ -1145,6 +1204,8 @@ function BottomBar({ online, operator }: { online: boolean; operator: boolean })
           <span className="db-error" role="alert">
             {error}
           </span>
+        ) : BOOT_MODE && operator ? (
+          <WindowDock />
         ) : (
           <span className="db-hint">
             say <b>“hey jarvis”</b> · <kbd>Space</kbd> talk · <kbd>G</kbd> hands · <kbd>D</kbd> diagnostics

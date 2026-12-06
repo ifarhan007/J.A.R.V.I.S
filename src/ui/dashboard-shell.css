@@ -289,6 +289,42 @@
 @keyframes pbArm {
   50% { box-shadow: 0 0 16px color-mix(in srgb, #ffb547 55%, transparent) }
 }
+/* Boot mode's taskbar: the open windows, one button each, in the bar's middle. */
+.db-dock {
+  display: flex;
+  gap: 0.45em;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  pointer-events: auto;
+}
+.db-dock-btn {
+  flex: 0 1 auto;
+  min-width: 4em;
+  max-width: 13em;
+  height: 1.9em;
+  padding: 0 0.8em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--dash-line);
+  border-radius: 0.4em;
+  background: color-mix(in srgb, var(--dash) 8%, transparent);
+  color: var(--dash);
+  font: inherit;
+  font-size: 0.78em;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+.db-dock-btn:hover,
+.db-dock-btn:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--dash) 24%, transparent);
+  color: #eaf8ff;
+}
+
 .db-power-note {
   font-size: 0.86em;
   color: #ffd9a0;
